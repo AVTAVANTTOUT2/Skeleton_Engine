@@ -299,10 +299,8 @@ class Database:
             return self.get_gesture(gesture_id)
         assignments = ", ".join(f"{name}=?" for name in fields)
         with self.transaction() as connection:
-            connection.execute(
-                f"UPDATE gestures SET {assignments} WHERE id=?",  # nosec B608
-                (*fields.values(), gesture_id),
-            )
+            update_sql = f"UPDATE gestures SET {assignments} WHERE id=?"  # nosec B608
+            connection.execute(update_sql, (*fields.values(), gesture_id))
             self._bump_revision(connection)
         return self.get_gesture(gesture_id)
 
@@ -536,10 +534,8 @@ class Database:
                     names = list(row)
                     placeholders = ",".join("?" for _ in names)
                     columns = ",".join(names)
-                    connection.execute(
-                        f"INSERT INTO {table}({columns}) VALUES({placeholders})",  # nosec B608
-                        tuple(row[name] for name in names),
-                    )
+                    insert_sql = f"INSERT INTO {table}({columns}) VALUES({placeholders})"  # nosec B608
+                    connection.execute(insert_sql, tuple(row[name] for name in names))
             self._seed(connection)
             self._bump_revision(connection)
 
