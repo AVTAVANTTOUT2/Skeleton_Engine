@@ -4,6 +4,11 @@ __pycache__/
 dist/
 build/
 .venv/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
 .env
 *.task
 src/gesture_command/models/
