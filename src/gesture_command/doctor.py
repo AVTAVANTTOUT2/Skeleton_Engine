@@ -74,6 +74,14 @@ def run_doctor(database_path: str | Path = DEFAULT_DB_PATH) -> dict[str, Any]:
             else "grant Accessibility permission",
         )
     )
+    input_monitoring = controller.input_monitoring_trusted(False)
+    checks.append(
+        Check(
+            "input_monitoring",
+            "pass" if input_monitoring else "fail",
+            "trusted" if input_monitoring else "grant Input Monitoring permission",
+        )
+    )
     displays = ScreenTopology().displays
     checks.append(
         Check(

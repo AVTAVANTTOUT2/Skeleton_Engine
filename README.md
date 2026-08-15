@@ -17,7 +17,7 @@ Skeleton Engine is a local-first hand-control layer for macOS. A headless Python
 - Python 3.11 or 3.12. MediaPipe does not currently support Python 3.13+ for this project.
 - A camera recognized by AVFoundation/OpenCV.
 - Node.js/npm only to rebuild the bundled dashboard.
-- Camera and Accessibility permission. Automation permission may also be requested for AppleScript-controlled apps.
+- Camera, Accessibility, and Input Monitoring permission. Automation permission may also be requested for AppleScript-controlled apps.
 
 ## Install
 

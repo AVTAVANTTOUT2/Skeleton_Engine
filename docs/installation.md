@@ -38,8 +38,9 @@ Open **System Settings → Privacy & Security**:
 
 1. **Camera**: enable the terminal/Python host, or the built app wrapper, that launches Skeleton Engine.
 2. **Accessibility**: enable the same executable host. This is required for cursor, click, scroll, and keyboard injection.
-3. **Automation**: approve control of individual apps if macOS prompts when an AppleScript or window action first runs.
-4. **Local Network** is not required for the default loopback-only API.
+3. **Input Monitoring**: enable the same host for the global `Cmd+Shift+G` kill switch.
+4. **Automation**: approve control of individual apps if macOS prompts when an AppleScript or window action first runs.
+5. **Local Network** is not required for the default loopback-only API.
 
 Permissions are identity/path sensitive. If the virtual environment is recreated, macOS may require Accessibility permission again. Do not add the LaunchAgent plist itself to Privacy settings; grant the Python executable it launches.
 

@@ -50,6 +50,18 @@ class MacOSController:
         except Exception:
             return False
 
+    def input_monitoring_trusted(self, prompt: bool = False) -> bool:
+        try:
+            import Quartz
+
+            function_name = (
+                "CGRequestListenEventAccess" if prompt else "CGPreflightListenEventAccess"
+            )
+            function = getattr(Quartz, function_name, None)
+            return bool(function()) if function is not None else True
+        except Exception:
+            return False
+
     def keypress(self, keys: str) -> None:
         keyboard, _ = self._pynput()
         parsed = self._parse_keys(keys)
