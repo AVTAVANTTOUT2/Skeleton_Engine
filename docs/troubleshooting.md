@@ -30,7 +30,7 @@ Cursor mapping uses Quartz logical point coordinates and supports negative displ
 
 ## API port occupied
 
-The daemon fails before starting the engine and removes its PID/lock state. Stop the process using port 8765 or change the loopback port in settings. Public host values are rejected.
+The daemon fails before starting the engine and removes its PID/lock state. Stop the process using port 8766 or change the loopback port in settings. Public host values are rejected.
 
 ## LaunchAgent not starting
 

@@ -1,6 +1,6 @@
 # Local API
 
-The FastAPI application defaults to `http://127.0.0.1:8765`. OpenAPI is available at `/docs` and `/openapi.json` while the daemon is running. The dashboard uses WebSocket events instead of one-second polling.
+The FastAPI application defaults to `http://127.0.0.1:8766`. OpenAPI is available at `/docs` and `/openapi.json` while the daemon is running. The dashboard uses WebSocket events instead of one-second polling.
 
 ## Authentication
 

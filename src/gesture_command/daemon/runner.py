@@ -77,6 +77,18 @@ def ensure_port_available(host: str, port: int) -> None:
             raise RuntimeError(f"local API port {host}:{port} is already in use") from exc
 
 
+def daemon_command(database_path: str | Path, executable: str = sys.executable) -> list[str]:
+    """Build a CLI command with global options before the daemon subcommand."""
+    return [
+        executable,
+        "-m",
+        "gesture_command",
+        "--database",
+        str(database_path),
+        "daemon",
+    ]
+
+
 class DaemonController:
     def __init__(self, database_path: str | Path = DEFAULT_DB_PATH):
         self.database_path = Path(database_path).expanduser()
@@ -124,14 +136,7 @@ class DaemonController:
         APP_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
         with LOG_PATH.open("a", encoding="utf-8") as log:
             subprocess.Popen(  # noqa: S603  # nosec B603
-                [
-                    sys.executable,
-                    "-m",
-                    "gesture_command",
-                    "daemon",
-                    "--database",
-                    str(self.database_path),
-                ],
+                daemon_command(self.database_path),
                 stdin=subprocess.DEVNULL,
                 stdout=log,
                 stderr=log,

@@ -40,7 +40,7 @@ Then grant the permissions shown by the installer and verify the host:
 .venv/bin/gesture-command start
 ```
 
-Open `http://127.0.0.1:8765`. The local API token is created with mode `0600`; the dashboard asks for it once for write operations. Show it locally with:
+Open `http://127.0.0.1:8766`. The local API token is created with mode `0600`; the dashboard asks for it once for write operations. Show it locally with:
 
 ```bash
 cat "$HOME/Library/Application Support/SkeletonEngine/api-token"

@@ -143,6 +143,9 @@ class GestureEngine:
                 camera_frame = self.camera.read_latest(sequence, timeout=0.25)
                 now = time.monotonic()
                 if camera_frame is None:
+                    camera_error = getattr(self.camera, "error", None)
+                    if camera_error:
+                        self._set_snapshot(last_error=f"CameraError: {camera_error}")
                     self._handle_no_hands(now)
                     self._update_metrics(now)
                     continue
@@ -173,6 +176,7 @@ class GestureEngine:
                     gesture_latency_ms=(tracking_finished - tracking_started) * 1000,
                     current_gesture=detections[0].name if detections else None,
                     confidence=detections[0].confidence if detections else 0.0,
+                    last_error=None,
                 )
                 self._update_metrics(now)
         except Exception as exc:

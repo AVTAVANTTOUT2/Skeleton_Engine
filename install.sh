@@ -42,5 +42,5 @@ print "1. System Settings > Privacy & Security > Camera: allow the Python/Termin
 print "2. System Settings > Privacy & Security > Accessibility: allow it for input control."
 print "3. Run: .venv/bin/gesture-command doctor"
 print "4. Start: .venv/bin/gesture-command start"
-print "5. Dashboard: http://127.0.0.1:8765"
+print "5. Dashboard: http://127.0.0.1:8766"
 print "Use './install.sh --service' to install the per-user LaunchAgent."

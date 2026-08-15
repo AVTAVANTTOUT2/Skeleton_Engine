@@ -90,7 +90,7 @@ class SafetySettings(StrictModel):
 
 class ApiSettings(StrictModel):
     host: str = "127.0.0.1"
-    port: int = Field(default=8765, ge=1024, le=65535)
+    port: int = Field(default=8766, ge=1024, le=65535)
     require_token: bool = True
     allow_external_http_actions: bool = False
     preview_fps: int = Field(default=10, ge=1, le=30)

@@ -47,6 +47,21 @@ class FakeTracker:
         self.closed = True
 
 
+class BrokenCamera:
+    capture_fps = 0.0
+    error = "camera 0 unavailable; retrying"
+
+    def start(self):
+        pass
+
+    def read_latest(self, after_sequence=-1, timeout=0.5):
+        time.sleep(0.01)
+        return None
+
+    def stop(self):
+        pass
+
+
 def test_engine_runs_headless_and_stops_with_release(tmp_path) -> None:
     database = Database(tmp_path / "db.sqlite3")
     database.initialize()
@@ -84,4 +99,22 @@ def test_engine_loads_custom_two_hand_combinations(tmp_path) -> None:
     ]
     names = {detection.name for detection in engine._recognize(hands)}
     assert {"stop", "both_fists_custom"} <= names
+    engine.close()
+
+
+def test_engine_surfaces_camera_reconnect_error_in_status(tmp_path) -> None:
+    database = Database(tmp_path / "db.sqlite3")
+    database.initialize()
+    platform = FakePlatform(ScreenTopology(provider=Provider()))
+    engine = GestureEngine(
+        database,
+        platform=platform,
+        camera=BrokenCamera(),
+        tracker=FakeTracker(),
+    )
+    engine.start()
+    deadline = time.monotonic() + 1
+    while engine.status()["last_error"] is None and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert engine.status()["last_error"] == "CameraError: camera 0 unavailable; retrying"
     engine.close()

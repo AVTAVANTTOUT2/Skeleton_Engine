@@ -8,7 +8,7 @@
 - Model setup: `gesture-command model-install`.
 - Foreground headless engine/API: `gesture-command daemon`; detached: `gesture-command start`.
 - Diagnostics: `gesture-command doctor`.
-- Dashboard: `gesture-command dashboard` or http://127.0.0.1:8765.
+- Dashboard: `gesture-command dashboard` or http://127.0.0.1:8766.
 - Service: `gesture-command service-install|service-uninstall|service-status|service-restart`.
 - Configuration: `gesture-command config export|import|backup|reset`.
 - Build app validation: `plutil -lint dist/SkeletonEngine.app/Contents/Info.plist`.
