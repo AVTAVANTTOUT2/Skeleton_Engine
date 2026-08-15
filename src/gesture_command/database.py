@@ -55,6 +55,86 @@ TABLES_FOR_EXPORT = (
     "profiles",
     "profile_mappings",
 )
+TABLE_COLUMNS: dict[str, tuple[str, ...]] = {
+    "settings": ("key", "value_json", "updated_at"),
+    "gestures": (
+        "id",
+        "name",
+        "description",
+        "kind",
+        "enabled",
+        "confidence_threshold",
+        "dwell_ms",
+        "cooldown_ms",
+        "hysteresis",
+        "hand",
+        "metadata_json",
+    ),
+    "gesture_samples": ("id", "gesture_id", "sequence_json", "created_at"),
+    "actions": (
+        "id",
+        "name",
+        "type",
+        "config_json",
+        "dangerous",
+        "approved",
+        "created_at",
+        "updated_at",
+    ),
+    "macros": ("id", "name", "timeout_ms", "continue_on_error"),
+    "macro_steps": ("id", "macro_id", "position", "action_json"),
+    "profiles": ("id", "name", "bundle_id", "application", "enabled", "priority"),
+    "profile_mappings": (
+        "id",
+        "profile_id",
+        "gesture_name",
+        "action_id",
+        "conditions_json",
+    ),
+}
+SELECT_SQL = {
+    "settings": "SELECT * FROM settings",
+    "gestures": "SELECT * FROM gestures",
+    "gesture_samples": "SELECT * FROM gesture_samples",
+    "actions": "SELECT * FROM actions",
+    "macros": "SELECT * FROM macros",
+    "macro_steps": "SELECT * FROM macro_steps",
+    "profiles": "SELECT * FROM profiles",
+    "profile_mappings": "SELECT * FROM profile_mappings",
+}
+DELETE_SQL = {
+    "settings": "DELETE FROM settings",
+    "gestures": "DELETE FROM gestures",
+    "gesture_samples": "DELETE FROM gesture_samples",
+    "actions": "DELETE FROM actions",
+    "macros": "DELETE FROM macros",
+    "macro_steps": "DELETE FROM macro_steps",
+    "profiles": "DELETE FROM profiles",
+    "profile_mappings": "DELETE FROM profile_mappings",
+}
+INSERT_SQL = {
+    "settings": "INSERT INTO settings(key,value_json,updated_at) VALUES(?,?,?)",
+    "gestures": (
+        "INSERT INTO gestures(id,name,description,kind,enabled,confidence_threshold,"
+        "dwell_ms,cooldown_ms,hysteresis,hand,metadata_json) VALUES(?,?,?,?,?,?,?,?,?,?,?)"
+    ),
+    "gesture_samples": (
+        "INSERT INTO gesture_samples(id,gesture_id,sequence_json,created_at) VALUES(?,?,?,?)"
+    ),
+    "actions": (
+        "INSERT INTO actions(id,name,type,config_json,dangerous,approved,created_at,updated_at) "
+        "VALUES(?,?,?,?,?,?,?,?)"
+    ),
+    "macros": "INSERT INTO macros(id,name,timeout_ms,continue_on_error) VALUES(?,?,?,?)",
+    "macro_steps": "INSERT INTO macro_steps(id,macro_id,position,action_json) VALUES(?,?,?,?)",
+    "profiles": (
+        "INSERT INTO profiles(id,name,bundle_id,application,enabled,priority) VALUES(?,?,?,?,?,?)"
+    ),
+    "profile_mappings": (
+        "INSERT INTO profile_mappings(id,profile_id,gesture_name,action_id,conditions_json) "
+        "VALUES(?,?,?,?,?)"
+    ),
+}
 
 
 class DatabaseError(RuntimeError):
@@ -297,10 +377,41 @@ class Database:
         fields = _validate_gesture(data, partial=True)
         if not fields:
             return self.get_gesture(gesture_id)
-        assignments = ", ".join(f"{name}=?" for name in fields)
+        current = self.get_gesture(gesture_id)
+        if current is None:
+            return None
+        values = {
+            "name": current["name"],
+            "description": current["description"],
+            "kind": current["kind"],
+            "enabled": int(current["enabled"]),
+            "confidence_threshold": current["confidence_threshold"],
+            "dwell_ms": current["dwell_ms"],
+            "cooldown_ms": current["cooldown_ms"],
+            "hysteresis": current["hysteresis"],
+            "hand": current["hand"],
+            "metadata_json": json.dumps(current["metadata"], separators=(",", ":")),
+        }
+        values.update(fields)
         with self.transaction() as connection:
-            update_sql = f"UPDATE gestures SET {assignments} WHERE id=?"  # nosec B608
-            connection.execute(update_sql, (*fields.values(), gesture_id))
+            connection.execute(
+                """UPDATE gestures SET name=?, description=?, kind=?, enabled=?,
+                   confidence_threshold=?, dwell_ms=?, cooldown_ms=?, hysteresis=?,
+                   hand=?, metadata_json=? WHERE id=?""",
+                (
+                    values["name"],
+                    values["description"],
+                    values["kind"],
+                    values["enabled"],
+                    values["confidence_threshold"],
+                    values["dwell_ms"],
+                    values["cooldown_ms"],
+                    values["hysteresis"],
+                    values["hand"],
+                    values["metadata_json"],
+                    gesture_id,
+                ),
+            )
             self._bump_revision(connection)
         return self.get_gesture(gesture_id)
 
@@ -509,7 +620,7 @@ class Database:
     def export_data(self) -> dict[str, Any]:
         data: dict[str, Any] = {"format": "skeleton-engine", "version": SCHEMA_VERSION}
         for table in TABLES_FOR_EXPORT:
-            rows = self.connection.execute(f"SELECT * FROM {table}").fetchall()  # nosec B608
+            rows = self.connection.execute(SELECT_SQL[table]).fetchall()
             data[table] = [dict(row) for row in rows]
         return data
 
@@ -525,17 +636,16 @@ class Database:
                 RuntimeSettings.model_validate_json(row["value_json"])
         with self.transaction() as connection:
             for table in reversed(TABLES_FOR_EXPORT):
-                connection.execute(f"DELETE FROM {table}")  # nosec B608
+                connection.execute(DELETE_SQL[table])
             for table in TABLES_FOR_EXPORT:
                 for raw_row in payload.get(table, []):
                     row = dict(raw_row)
                     if not row:
                         continue
-                    names = list(row)
-                    placeholders = ",".join("?" for _ in names)
-                    columns = ",".join(names)
-                    insert_sql = f"INSERT INTO {table}({columns}) VALUES({placeholders})"  # nosec B608
-                    connection.execute(insert_sql, tuple(row[name] for name in names))
+                    columns = TABLE_COLUMNS[table]
+                    if set(row) != set(columns):
+                        raise ValueError(f"invalid columns for {table}")
+                    connection.execute(INSERT_SQL[table], tuple(row[name] for name in columns))
             self._seed(connection)
             self._bump_revision(connection)
 
