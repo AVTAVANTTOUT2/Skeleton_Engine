@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <title>Skeleton Engine</title>
+    <link rel="stylesheet" href="/assets/styles.css" />
+  </head>
+  <body>
+    <div class="shell">
+      <aside class="sidebar">
+        <div class="brand"><span class="brand-mark">S</span><div><strong>Skeleton</strong><small>ENGINE</small></div></div>
+        <nav aria-label="Administration">
+          <button class="nav active" data-view="dashboard">Overview</button>
+          <button class="nav" data-view="live">Live camera</button>
+          <button class="nav" data-view="gestures">Gestures</button>
+          <button class="nav" data-view="actions">Actions</button>
+          <button class="nav" data-view="mapping">Mapping</button>
+          <button class="nav" data-view="macros">Macro builder</button>
+          <button class="nav" data-view="profiles">Profiles</button>
+          <button class="nav" data-view="calibration">Calibration</button>
+          <button class="nav" data-view="logs">Event log</button>
+        </nav>
+        <div class="sidebar-foot">
+          <div class="status-line"><i id="engine-dot"></i><span id="engine-label">Connecting…</span></div>
+          <small>Local · 127.0.0.1</small>
+        </div>
+      </aside>
+
+      <main>
+        <header class="topbar">
+          <div><p class="eyebrow">LOCAL HAND CONTROL</p><h1 id="page-title">Overview</h1></div>
+          <div class="toolbar">
+            <label class="switch"><input id="test-mode" type="checkbox" /><span></span>Test mode</label>
+            <button id="pause-button" class="button secondary">Pause</button>
+            <button id="arm-button" class="button primary">Arm</button>
+          </div>
+        </header>
+
+        <section class="view active" id="view-dashboard">
+          <div class="hero panel">
+            <div><p class="eyebrow">SAFETY STATE</p><h2 id="hero-mode">DISARMED</h2><p id="hero-copy">Actions are blocked until you arm the engine.</p></div>
+            <div class="gesture-orb"><span id="current-gesture">No gesture</span><strong id="current-confidence">0%</strong></div>
+          </div>
+          <div class="metric-grid">
+            <article class="metric"><span>Capture</span><strong id="capture-fps">0</strong><small>FPS</small></article>
+            <article class="metric"><span>Tracking</span><strong id="tracking-fps">0</strong><small>FPS</small></article>
+            <article class="metric"><span>Hands</span><strong id="hands-count">0</strong><small>detected</small></article>
+            <article class="metric"><span>CPU</span><strong id="cpu-value">0</strong><small>%</small></article>
+            <article class="metric"><span>Memory</span><strong id="memory-value">0</strong><small>MB</small></article>
+            <article class="metric"><span>Latency</span><strong id="latency-value">0</strong><small>ms</small></article>
+          </div>
+          <div class="split">
+            <article class="panel"><div class="panel-title"><h3>Runtime</h3></div><dl class="facts"><dt>Camera</dt><dd id="runtime-camera">—</dd><dt>Application</dt><dd id="runtime-app">—</dd><dt>Last action</dt><dd id="runtime-action">—</dd><dt>Revision</dt><dd id="runtime-revision">—</dd></dl></article>
+            <article class="panel"><div class="panel-title"><h3>Safety checklist</h3></div><ul class="checklist"><li>Two fists for 1 second pauses immediately</li><li>Cmd + Shift + G toggles safety state</li><li>Hand loss releases held mouse buttons</li><li>Test mode records but never executes</li></ul></article>
+          </div>
+        </section>
+
+        <section class="view" id="view-live">
+          <div class="panel camera-panel">
+            <div class="panel-title"><div><h3>Camera preview</h3><p>Annotated stream is generated only while enabled.</p></div><button id="preview-toggle" class="button primary">Enable preview</button></div>
+            <div class="camera-stage"><div id="camera-placeholder"><span>◉</span><p>Preview disabled to save CPU</p></div><img id="camera-stream" alt="Live hand landmark stream" hidden /></div>
+            <div class="camera-meta"><span id="live-hand">Hand: —</span><span id="live-gesture">Gesture: —</span><span id="live-confidence">Confidence: —</span><span id="live-fps">FPS: —</span></div>
+          </div>
+        </section>
+
+        <section class="view" id="view-gestures">
+          <div class="panel"><div class="panel-title"><div><h3>Gesture registry</h3><p>Per-gesture confidence, dwell, cooldown, hand and safety state.</p></div><button id="new-gesture" class="button secondary">New custom gesture</button></div><div class="table-wrap"><table><thead><tr><th>Enabled</th><th>Name</th><th>Kind</th><th>Confidence</th><th>Dwell</th><th>Cooldown</th><th>Hand</th><th></th></tr></thead><tbody id="gesture-rows"></tbody></table></div></div>
+          <form id="gesture-form" class="panel form-panel hidden"><h3>Create gesture</h3><div class="form-grid"><label>Name<input name="name" required pattern="[A-Za-z0-9_ ]+" /></label><label>Description<input name="description" /></label><label>Kind<select name="kind"><option>custom</option><option>static</option><option>dynamic</option><option>two_hand</option></select></label><label>Hand<select name="hand"><option>Any</option><option>Left</option><option>Right</option><option>Both</option></select></label></div><div class="form-actions"><button type="button" class="button ghost" data-cancel-form="gesture-form">Cancel</button><button class="button primary">Create</button></div></form>
+        </section>
+
+        <section class="view" id="view-actions">
+          <div class="split wide-left"><div class="panel"><div class="panel-title"><div><h3>Action library</h3><p>Only persisted and approved dangerous actions can run.</p></div></div><div id="action-list" class="card-list"></div></div>
+            <form id="action-form" class="panel form-panel"><h3>Create action</h3><label>Name<input name="name" required /></label><label>Type<select name="type" id="action-type"><option value="keypress">Keyboard shortcut</option><option value="mouse_click">Mouse click</option><option value="system">macOS navigation</option><option value="media">Media</option><option value="window">Window</option><option value="open_app">Open application</option><option value="shortcut">Apple Shortcut</option><option value="http">Local HTTP</option><option value="shell">Custom shell (dangerous)</option><option value="applescript">AppleScript (dangerous)</option></select></label><label>Value<textarea name="value" rows="4" placeholder="cmd+shift+4"></textarea></label><div id="danger-zone" class="danger hidden"><strong>Dangerous capability</strong><p>This code runs locally with your user permissions and is logged.</p><label class="checkbox"><input name="approve" type="checkbox" /> I reviewed and approve this code</label></div><div class="form-actions"><button type="button" id="test-action" class="button secondary">Safe test</button><button class="button primary">Save action</button></div></form>
+          </div>
+        </section>
+
+        <section class="view" id="view-mapping">
+          <div class="panel form-panel"><div class="panel-title"><div><h3>Gesture → action</h3><p>Application-specific profiles override Global.</p></div></div><form id="mapping-form" class="mapping-flow"><label><span>Gesture</span><select name="gesture_name" id="mapping-gesture"></select></label><b>→</b><label><span>Action</span><select name="action_id" id="mapping-action"></select></label><b>in</b><label><span>Profile</span><select name="profile_id" id="mapping-profile"></select></label><button class="button primary">Save mapping</button></form></div>
+          <div id="mapping-list" class="panel"></div>
+        </section>
+
+        <section class="view" id="view-macros">
+          <div class="split wide-left"><div class="panel"><div class="panel-title"><div><h3>Macro builder</h3><p>Steps run sequentially on a worker with one total timeout.</p></div><button id="add-macro-step" class="button secondary">Add step</button></div><div id="macro-steps" class="macro-steps"></div></div><form id="macro-form" class="panel form-panel"><h3>Save macro</h3><label>Name<input name="name" required /></label><label>Timeout (ms)<input name="timeout_ms" type="number" value="15000" min="100" max="120000" /></label><button class="button primary">Create macro</button><div id="macro-list" class="mini-list"></div></form></div>
+        </section>
+
+        <section class="view" id="view-profiles">
+          <div class="split"><div class="panel"><div class="panel-title"><div><h3>Application profiles</h3><p>Bundle IDs are more reliable than display names.</p></div></div><div id="profile-list" class="card-list"></div></div><form id="profile-form" class="panel form-panel"><h3>New profile</h3><label>Name<input name="name" required placeholder="Safari" /></label><label>Bundle ID<input name="bundle_id" placeholder="com.apple.Safari" /></label><label>Application name<input name="application" placeholder="Safari" /></label><label>Priority<input name="priority" type="number" value="10" /></label><button class="button primary">Create profile</button></form></div>
+        </section>
+
+        <section class="view" id="view-calibration">
+          <div class="split wide-left"><form id="calibration-form" class="panel form-panel"><div class="panel-title"><div><h3>Pointer calibration</h3><p>Changes are validated and hot-applied. Camera/tracker changes restart only those components.</p></div></div><label>Camera<select id="camera-select" name="camera"></select></label><div class="slider-grid"><label>Smoothing <output id="out-smoothing">0.28</output><input name="smoothing" type="range" min="0.05" max="1" step="0.01" value="0.28" /></label><label>Sensitivity <output id="out-sensitivity">1.0</output><input name="sensitivity" type="range" min="0.2" max="3" step="0.05" value="1" /></label><label>Speed <output id="out-speed">1.0</output><input name="speed" type="range" min="0.2" max="3" step="0.05" value="1" /></label><label>Dead zone <output id="out-dead_zone">0.006</output><input name="dead_zone" type="range" min="0" max="0.05" step="0.001" value="0.006" /></label></div><h4>Active camera zone</h4><div class="form-grid four"><label>Left<input name="left" type="number" step="0.01" min="0" max="1" /></label><label>Top<input name="top" type="number" step="0.01" min="0" max="1" /></label><label>Right<input name="right" type="number" step="0.01" min="0" max="1" /></label><label>Bottom<input name="bottom" type="number" step="0.01" min="0" max="1" /></label></div><button class="button primary">Apply calibration</button></form><div class="panel calibration-preview"><h3>Environment</h3><div class="light-meter"><i></i><span>Use the preview to verify even lighting and a visible wrist.</span></div><dl class="facts"><dt>Current app</dt><dd id="cal-app">—</dd><dt>Detected hands</dt><dd id="cal-hands">0</dd><dt>Last gesture</dt><dd id="cal-gesture">—</dd><dt>Camera access</dt><dd id="cal-permission">—</dd></dl><button class="button secondary" data-open-view="live">Open camera preview</button></div></div>
+        </section>
+
+        <section class="view" id="view-logs"><div class="panel"><div class="panel-title"><div><h3>Event log</h3><p>Gesture, profile action, result, and latency. Dangerous code bodies are not displayed here.</p></div><button id="refresh-logs" class="button secondary">Refresh</button></div><div class="table-wrap"><table><thead><tr><th>Time</th><th>Gesture</th><th>Hand</th><th>Confidence</th><th>Application</th><th>Action</th><th>Result</th><th>Latency</th></tr></thead><tbody id="log-rows"></tbody></table></div></div></section>
+      </main>
+    </div>
+
+    <dialog id="token-dialog"><form method="dialog" id="token-form"><div class="brand"><span class="brand-mark">S</span><div><strong>Local authorization</strong><small>SENSITIVE OPERATIONS</small></div></div><p>Paste the local token shown by <code>gesture-command dashboard</code> or stored in <code>~/Library/Application Support/SkeletonEngine/api-token</code>.</p><label>Token<input id="token-input" type="password" autocomplete="off" /></label><button class="button primary">Connect</button></form></dialog>
+    <div id="toast" role="status"></div>
+    <script type="module" src="/assets/app.js"></script>
+  </body>
+</html>
+
