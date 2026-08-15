@@ -77,7 +77,7 @@ def run_menubar(database: Database) -> None:
             AppKit.NSApplication.sharedApplication().terminate_(None)
 
         def _get(self, path: str) -> dict[str, Any]:
-            with urllib.request.urlopen(base_url + path, timeout=2) as response:  # noqa: S310
+            with urllib.request.urlopen(base_url + path, timeout=2) as response:  # noqa: S310  # nosec B310
                 return json.loads(response.read(256_000))
 
         def _post(self, path: str, body: dict[str, Any] | None = None) -> None:
@@ -87,7 +87,7 @@ def run_menubar(database: Database) -> None:
                 headers={"Content-Type": "application/json", "X-Gesture-Token": token},
                 method="POST",
             )
-            with urllib.request.urlopen(request, timeout=3):  # noqa: S310
+            with urllib.request.urlopen(request, timeout=3):  # noqa: S310  # nosec B310
                 pass
 
     application = AppKit.NSApplication.sharedApplication()

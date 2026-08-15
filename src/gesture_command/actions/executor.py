@@ -6,7 +6,7 @@ import contextlib
 import json
 import os
 import signal
-import subprocess
+import subprocess  # nosec B404
 import threading
 import time
 import urllib.request
@@ -212,7 +212,8 @@ class ActionExecutor:
                 raise ActionExecutionError(f"macro {spec.macro_id} not found")
             deadline = min(deadline, time.monotonic() + stored["timeout_ms"] / 1000)
             steps = [ActionSpec.model_validate(step) for step in stored["steps"]]
-        assert steps is not None
+        if steps is None:
+            raise ActionExecutionError("macro contains no executable steps")
         for step in steps:
             self._execute(step, deadline=deadline, depth=depth + 1)
 
@@ -226,7 +227,7 @@ class ActionExecutor:
 
     @staticmethod
     def _shell(command: str, timeout: float) -> str:
-        process = subprocess.Popen(  # noqa: S602
+        process = subprocess.Popen(  # noqa: S602  # nosec B603
             ["/bin/zsh", "-lc", command],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -254,7 +255,7 @@ class ActionExecutor:
         request = urllib.request.Request(  # noqa: S310
             str(spec.url), data=data, headers=headers, method=spec.method
         )
-        with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310
+        with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310  # nosec B310
             if response.length is not None and response.length > 1_000_000:
                 raise ActionExecutionError("HTTP action response is too large")
             content: bytes = response.read(1_000_001)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import plistlib
-import subprocess
+import subprocess  # nosec B404
 import sys
 import tempfile
 from pathlib import Path
@@ -50,12 +50,12 @@ def install_service(database_path: str | Path = DEFAULT_DB_PATH) -> Path:
     os.chmod(temporary_path, 0o600)
     os.replace(temporary_path, PLIST_PATH)
     domain = f"gui/{os.getuid()}"
-    subprocess.run(
+    subprocess.run(  # nosec B603
         ["/bin/launchctl", "bootout", domain, str(PLIST_PATH)],
         capture_output=True,
         check=False,
     )
-    result = subprocess.run(
+    result = subprocess.run(  # nosec B603
         ["/bin/launchctl", "bootstrap", domain, str(PLIST_PATH)],
         capture_output=True,
         text=True,
@@ -70,7 +70,7 @@ def uninstall_service() -> bool:
     if not PLIST_PATH.exists():
         return False
     domain = f"gui/{os.getuid()}"
-    subprocess.run(
+    subprocess.run(  # nosec B603
         ["/bin/launchctl", "bootout", domain, str(PLIST_PATH)],
         capture_output=True,
         check=False,
@@ -81,7 +81,7 @@ def uninstall_service() -> bool:
 
 def service_status() -> dict[str, Any]:
     domain = f"gui/{os.getuid()}/{LABEL}"
-    result = subprocess.run(
+    result = subprocess.run(  # nosec B603
         ["/bin/launchctl", "print", domain], capture_output=True, text=True, check=False
     )
     return {
@@ -94,7 +94,7 @@ def service_status() -> dict[str, Any]:
 
 def restart_service() -> None:
     domain = f"gui/{os.getuid()}/{LABEL}"
-    result = subprocess.run(
+    result = subprocess.run(  # nosec B603
         ["/bin/launchctl", "kickstart", "-k", domain],
         capture_output=True,
         text=True,

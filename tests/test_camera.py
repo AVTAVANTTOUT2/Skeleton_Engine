@@ -1,6 +1,9 @@
+import sys
 import time
+from types import SimpleNamespace
 
 import numpy as np
+import pytest
 
 from gesture_command.camera import CameraWorker
 from gesture_command.config_models import CameraSettings
@@ -57,3 +60,19 @@ def test_camera_reconnects_and_returns_only_fresh_sequence() -> None:
     second = worker.read_latest(after_sequence=first.sequence, timeout=1)
     assert second is not None and second.sequence > first.sequence
     worker.stop()
+
+
+def test_opencv_five_namespace_does_not_eagerly_require_cap_any(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_capture = FakeCapture([np.zeros((2, 2, 3), dtype=np.uint8)])
+    fake_cv2 = SimpleNamespace(
+        CAP_AVFOUNDATION=1200,
+        CAP_PROP_FRAME_WIDTH=3,
+        CAP_PROP_FRAME_HEIGHT=4,
+        CAP_PROP_FPS=5,
+        VideoCapture=lambda _index, _backend: fake_capture,
+    )
+    monkeypatch.setitem(sys.modules, "cv2", fake_cv2)
+    worker = CameraWorker(CameraSettings())
+    assert worker._open_cv(CameraSettings()) is fake_capture  # noqa: SLF001

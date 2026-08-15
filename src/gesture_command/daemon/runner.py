@@ -7,7 +7,7 @@ import json
 import os
 import signal
 import socket
-import subprocess
+import subprocess  # nosec B404
 import sys
 import time
 import urllib.error
@@ -99,21 +99,31 @@ class DaemonController:
         finally:
             database.close()
         api_status: dict[str, Any] | None = None
+        port_conflict = False
         try:
-            with urllib.request.urlopen(  # noqa: S310
+            with urllib.request.urlopen(  # noqa: S310  # nosec B310
                 f"http://{settings.api.host}:{settings.api.port}/api/status", timeout=0.75
             ) as response:
-                api_status = json.loads(response.read(256_000))
+                candidate = json.loads(response.read(256_000))
+                if isinstance(candidate, dict) and candidate.get("product") == "skeleton-engine":
+                    api_status = candidate
+                else:
+                    port_conflict = True
         except (OSError, urllib.error.URLError, json.JSONDecodeError):
             pass
-        return {"running": pid is not None, "pid": pid, "api": api_status}
+        return {
+            "running": pid is not None,
+            "pid": pid,
+            "api": api_status,
+            "port_conflict": port_conflict,
+        }
 
     def start(self, timeout: float = 15.0) -> dict[str, Any]:
         if self.pid() is not None:
             return self.status()
         APP_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
         with LOG_PATH.open("a", encoding="utf-8") as log:
-            subprocess.Popen(  # noqa: S603
+            subprocess.Popen(  # noqa: S603  # nosec B603
                 [
                     sys.executable,
                     "-m",

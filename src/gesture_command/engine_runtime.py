@@ -104,6 +104,7 @@ class GestureEngine:
         self._preview_lock = threading.Lock()
         self._process = psutil.Process()
         self._hotkey_listener: Any | None = None
+        self._load_composites()
         self._load_recorded_samples()
 
     @property
@@ -520,6 +521,7 @@ class GestureEngine:
         tracker_changed = updated.tracking != self.settings.tracking
         self.settings = updated
         self._policies = self._load_policies()
+        self._load_composites()
         self.router.reload()
         self._load_recorded_samples()
         self.executor.security = ActionSecurity(updated.api.allow_external_http_actions)
@@ -560,6 +562,20 @@ class GestureEngine:
             )
             for row in self.database.list_gestures()
         }
+
+    def _load_composites(self) -> None:
+        self.composite.clear_registered()
+        for row in self.database.list_gestures():
+            expression = row["metadata"].get("expression")
+            if row["kind"] != "two_hand" or not expression:
+                continue
+            try:
+                self.composite.register(row["name"], str(expression))
+            except ValueError as exc:
+                self.event_bus.publish(
+                    "configuration_error",
+                    {"gesture": row["name"], "error": str(exc)},
+                )
 
     def _load_recorded_samples(self) -> None:
         recognizer = RecordedGestureRecognizer()

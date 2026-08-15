@@ -137,7 +137,7 @@ class CameraWorker:
     def _open_cv(settings: CameraSettings) -> CaptureHandle:
         import cv2
 
-        backend = getattr(cv2, "CAP_AVFOUNDATION", cv2.CAP_ANY)
+        backend = getattr(cv2, "CAP_AVFOUNDATION", getattr(cv2, "CAP_ANY", 0))
         capture = cv2.VideoCapture(settings.index, backend)
         capture.set(cv2.CAP_PROP_FRAME_WIDTH, settings.width)
         capture.set(cv2.CAP_PROP_FRAME_HEIGHT, settings.height)

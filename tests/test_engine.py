@@ -4,6 +4,7 @@ import numpy as np
 
 from gesture_command.camera.capture import CameraFrame
 from gesture_command.database import Database
+from gesture_command.domain import Handedness
 from gesture_command.engine_runtime import GestureEngine
 from gesture_command.macos.screens import DisplayInfo, ScreenTopology
 from tests.helpers import FakePlatform, make_hand
@@ -63,3 +64,24 @@ def test_engine_runs_headless_and_stops_with_release(tmp_path) -> None:
     assert not engine.status()["running"]
     assert tracker.closed
     assert ("release_all",) in platform.calls
+
+
+def test_engine_loads_custom_two_hand_combinations(tmp_path) -> None:
+    database = Database(tmp_path / "db.sqlite3")
+    database.initialize()
+    database.create_gesture(
+        {
+            "name": "both_fists_custom",
+            "kind": "two_hand",
+            "metadata": {"expression": "left:fist+right:fist"},
+        }
+    )
+    platform = FakePlatform(ScreenTopology(provider=Provider()))
+    engine = GestureEngine(database, platform=platform)
+    hands = [
+        make_hand(set(), handedness=Handedness.LEFT, track_id="left-1"),
+        make_hand(set(), handedness=Handedness.RIGHT, track_id="right-1"),
+    ]
+    names = {detection.name for detection in engine._recognize(hands)}
+    assert {"stop", "both_fists_custom"} <= names
+    engine.close()

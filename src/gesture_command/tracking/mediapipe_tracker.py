@@ -20,6 +20,7 @@ MODEL_URL = (
     "https://storage.googleapis.com/mediapipe-models/hand_landmarker/"
     "hand_landmarker/float16/1/hand_landmarker.task"
 )
+MODEL_SHA256 = "fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1"
 DEFAULT_MODEL_PATH = APP_DIR / "models" / "hand_landmarker-float16-v1.task"
 
 
@@ -36,10 +37,10 @@ class ModelManager:
     ):
         self.path = Path(path).expanduser()
         self.url = url
-        self.sha256 = sha256
+        self.sha256 = sha256 if sha256 is not None else (MODEL_SHA256 if url == MODEL_URL else None)
 
     def ensure(self) -> Path:
-        if self.path.exists() and self._valid(self.path):
+        if self.path.exists() and self.valid(self.path):
             return self.path
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         if not self.url.startswith("https://"):
@@ -49,7 +50,7 @@ class ModelManager:
         )
         temporary_path: Path | None = None
         try:
-            with urllib.request.urlopen(request, timeout=60) as response:  # noqa: S310
+            with urllib.request.urlopen(request, timeout=300) as response:  # noqa: S310  # nosec B310
                 content_length = int(response.headers.get("Content-Length", "0"))
                 if content_length and not 1_000_000 <= content_length <= 50_000_000:
                     raise ModelError(f"unexpected model size: {content_length}")
@@ -71,7 +72,8 @@ class ModelManager:
                 raise ModelError("downloaded model is unexpectedly small")
             if self.sha256 and digest.hexdigest() != self.sha256:
                 raise ModelError("downloaded model checksum mismatch")
-            assert temporary_path is not None
+            if temporary_path is None:
+                raise ModelError("temporary model file was not created")
             os.chmod(temporary_path, 0o600)
             os.replace(temporary_path, self.path)
             return self.path
@@ -82,7 +84,7 @@ class ModelManager:
                 raise
             raise ModelError(f"cannot download hand model: {exc}") from exc
 
-    def _valid(self, path: Path) -> bool:
+    def valid(self, path: Path) -> bool:
         if not 1_000_000 <= path.stat().st_size <= 50_000_000:
             return False
         if self.sha256:
@@ -126,8 +128,13 @@ class MediaPipeHandTracker:
                 "MediaPipe is unavailable; install with Python 3.11 or 3.12 on Apple Silicon"
             ) from exc
         model_path = self.model_manager.ensure()
+        delegate = (
+            mp_python.BaseOptions.Delegate.CPU
+            if self.settings.delegate == "CPU"
+            else mp_python.BaseOptions.Delegate.GPU
+        )
         options = vision.HandLandmarkerOptions(
-            base_options=mp_python.BaseOptions(model_asset_path=str(model_path)),
+            base_options=mp_python.BaseOptions(model_asset_path=str(model_path), delegate=delegate),
             running_mode=vision.RunningMode.VIDEO,
             num_hands=self.settings.max_hands,
             min_hand_detection_confidence=self.settings.detection_confidence,

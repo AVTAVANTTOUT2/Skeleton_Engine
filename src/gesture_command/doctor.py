@@ -14,6 +14,7 @@ from gesture_command.daemon.runner import DaemonController
 from gesture_command.database import DEFAULT_DB_PATH, Database
 from gesture_command.macos import MacOSController, ScreenTopology
 from gesture_command.macos.service import service_status
+from gesture_command.tracking import ModelManager
 from gesture_command.tracking.mediapipe_tracker import DEFAULT_MODEL_PATH
 
 
@@ -41,7 +42,7 @@ def run_doctor(database_path: str | Path = DEFAULT_DB_PATH) -> dict[str, Any]:
             f"{platform.platform()} / {platform.machine()}",
         )
     )
-    for package in ("mediapipe", "cv2", "pynput", "Quartz", "fastapi"):
+    for package in ("mediapipe", "cv2", "pynput", "AVFoundation", "Quartz", "fastapi"):
         try:
             module = importlib.import_module(package)
             package_version = getattr(module, "__version__", "available")
@@ -84,13 +85,18 @@ def run_doctor(database_path: str | Path = DEFAULT_DB_PATH) -> dict[str, Any]:
             ),
         )
     )
+    model_valid = DEFAULT_MODEL_PATH.exists() and ModelManager().valid(DEFAULT_MODEL_PATH)
     checks.append(
         Check(
             "model",
-            "pass" if DEFAULT_MODEL_PATH.exists() else "warn",
+            "pass" if model_valid else ("fail" if DEFAULT_MODEL_PATH.exists() else "warn"),
             str(DEFAULT_MODEL_PATH)
-            if DEFAULT_MODEL_PATH.exists()
-            else "downloaded on first engine start",
+            if model_valid
+            else (
+                "checksum/size validation failed; run model-install"
+                if DEFAULT_MODEL_PATH.exists()
+                else "downloaded on first engine start"
+            ),
         )
     )
     database = Database(database_path)
@@ -105,7 +111,11 @@ def run_doctor(database_path: str | Path = DEFAULT_DB_PATH) -> dict[str, Any]:
     daemon = DaemonController(database_path).status()
     checks.append(
         Check(
-            "api", "pass" if daemon["api"] else "warn", "reachable" if daemon["api"] else "offline"
+            "api",
+            "fail" if daemon["port_conflict"] else ("pass" if daemon["api"] else "warn"),
+            "port occupied by another service"
+            if daemon["port_conflict"]
+            else ("reachable" if daemon["api"] else "offline"),
         )
     )
     service = service_status()

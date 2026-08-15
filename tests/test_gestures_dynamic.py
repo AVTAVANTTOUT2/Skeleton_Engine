@@ -51,6 +51,25 @@ def test_circle_clockwise() -> None:
     assert "circle_clockwise" in recognized
 
 
+@pytest.mark.parametrize(
+    ("name", "delta"),
+    [("move_left_right", 0.32), ("move_right_left", -0.32)],
+)
+def test_deliberate_horizontal_movements(name: str, delta: float) -> None:
+    recognizer = DynamicGestureRecognizer()
+    results = [
+        recognizer.update(
+            make_hand(
+                {"thumb", "index", "middle", "ring", "pinky"},
+                timestamp=1 + index * 0.12,
+                translate=(delta * index / 8, 0),
+            )
+        )
+        for index in range(9)
+    ]
+    assert name in [result.name for result in results if result]
+
+
 def test_push_by_normalized_palm_growth() -> None:
     recognizer = DynamicGestureRecognizer()
     results = []

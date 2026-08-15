@@ -27,7 +27,10 @@ def test_status_and_authenticated_crud(tmp_path) -> None:
     database, engine, tokens, client = api_system(tmp_path)
     token = tokens.get_or_create()
     headers = {"X-Gesture-Token": token}
-    assert client.get("/api/status").status_code == 200
+    status_response = client.get("/api/status")
+    assert status_response.status_code == 200
+    assert status_response.json()["product"] == "skeleton-engine"
+    assert status_response.json()["api_version"] == 1
     assert client.post("/api/gestures", json={"name": "wave"}).status_code == 401
     gesture = client.post("/api/gestures", json={"name": "wave"}, headers=headers)
     assert gesture.status_code == 201
@@ -131,4 +134,46 @@ def test_custom_gesture_recording_workflow_is_authenticated(tmp_path) -> None:
     cancelled = client.post("/api/recording/cancel", headers=headers)
     assert cancelled.status_code == 200
     assert cancelled.json()["active"] is False
+    engine.close()
+
+
+def test_two_hand_gesture_expression_is_validated(tmp_path) -> None:
+    _database, engine, tokens, client = api_system(tmp_path)
+    headers = {"X-Gesture-Token": tokens.get_or_create()}
+    invalid = client.post(
+        "/api/gestures",
+        json={"name": "bad_combo", "kind": "two_hand", "metadata": {}},
+        headers=headers,
+    )
+    assert invalid.status_code == 422
+    valid = client.post(
+        "/api/gestures",
+        json={
+            "name": "window_combo",
+            "kind": "two_hand",
+            "hand": "Both",
+            "metadata": {"expression": "left:fist+right:open_palm"},
+        },
+        headers=headers,
+    )
+    assert valid.status_code == 201
+    engine.close()
+
+
+def test_dangerous_macro_requires_exact_creation_confirmation(tmp_path) -> None:
+    _database, engine, tokens, client = api_system(tmp_path)
+    headers = {"X-Gesture-Token": tokens.get_or_create()}
+    macro = {
+        "name": "Script macro",
+        "steps": [{"type": "shell", "command": "/usr/bin/true"}],
+        "timeout_ms": 2000,
+    }
+    assert client.post("/api/macros", json=macro, headers=headers).status_code == 403
+    macro.update(
+        {
+            "approve_dangerous": True,
+            "confirmation": "APPROVE DANGEROUS ACTION",
+        }
+    )
+    assert client.post("/api/macros", json=macro, headers=headers).status_code == 201
     engine.close()

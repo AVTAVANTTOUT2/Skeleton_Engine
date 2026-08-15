@@ -25,12 +25,18 @@ from fastapi import (
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from gesture_command.actions import ActionSecurity, ActionSpec, LocalTokenStore
+from gesture_command.actions import (
+    ActionSecurity,
+    ActionSpec,
+    LocalTokenStore,
+    contains_dangerous_definition,
+)
 from gesture_command.camera.devices import camera_authorization_status, list_cameras
 from gesture_command.database import Database
 from gesture_command.engine_runtime import GestureEngine
+from gesture_command.gestures import CompositeRecognizer
 
 
 class RequestModel(BaseModel):
@@ -48,6 +54,24 @@ class GestureCreate(RequestModel):
     hysteresis: float = Field(default=0.08, ge=0, le=0.5)
     hand: str = "Any"
     metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("kind")
+    @classmethod
+    def creatable_kind(cls, value: str) -> str:
+        if value not in {"custom", "two_hand"}:
+            raise ValueError("new gestures must be recorded custom or two_hand")
+        return value
+
+    @model_validator(mode="after")
+    def valid_two_hand_expression(self) -> GestureCreate:
+        expression = self.metadata.get("expression")
+        if self.kind == "two_hand":
+            if not isinstance(expression, str):
+                raise ValueError("two_hand gesture requires metadata.expression")
+            CompositeRecognizer().register(self.name, expression)
+        elif expression is not None:
+            raise ValueError("metadata.expression is only valid for two_hand gestures")
+        return self
 
 
 class GesturePatch(RequestModel):
@@ -78,6 +102,8 @@ class MacroCreate(RequestModel):
     name: str = Field(min_length=1, max_length=128)
     steps: list[ActionSpec] = Field(min_length=1, max_length=100)
     timeout_ms: int = Field(default=15000, ge=100, le=120000)
+    approve_dangerous: bool = False
+    confirmation: str | None = None
 
 
 class ProfileCreate(RequestModel):
@@ -108,6 +134,8 @@ class SettingsPatch(RequestModel):
 
 class ImportRequest(RequestModel):
     data: dict[str, Any]
+    approve_dangerous: bool = False
+    confirmation: str | None = None
 
 
 class RecordingRequest(RequestModel):
@@ -181,7 +209,11 @@ def create_app(
 
     @app.get("/api/status")
     def api_status() -> dict[str, Any]:
-        return engine.status()
+        return {
+            "product": "skeleton-engine",
+            "api_version": 1,
+            **engine.status(),
+        }
 
     @app.get("/api/settings")
     def get_settings() -> dict[str, Any]:
@@ -268,6 +300,14 @@ def create_app(
     def post_macro(payload: MacroCreate, _: None = Depends(require_token)) -> dict[str, Any]:
         for step in payload.steps:
             ActionSecurity.validate_content(step)
+        dangerous = any(ActionSecurity.is_dangerous(step) for step in payload.steps)
+        if dangerous and (
+            not payload.approve_dangerous or payload.confirmation != "APPROVE DANGEROUS ACTION"
+        ):
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                "dangerous macro steps require explicit confirmation",
+            )
         result = database.create_macro(
             payload.name,
             [step.model_dump(mode="json", exclude_none=True) for step in payload.steps],
@@ -370,6 +410,13 @@ def create_app(
 
     @app.post("/api/config/import")
     def import_config(payload: ImportRequest, _: None = Depends(require_token)) -> dict[str, int]:
+        if contains_dangerous_definition(payload.data) and (
+            not payload.approve_dangerous or payload.confirmation != "APPROVE DANGEROUS ACTION"
+        ):
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                "configuration contains executable actions; explicit confirmation required",
+            )
         database.import_data(payload.data)
         engine.request_reload()
         return {"revision": database.config_revision()}

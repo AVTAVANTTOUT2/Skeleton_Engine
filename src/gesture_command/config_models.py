@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
@@ -20,6 +22,7 @@ class CameraSettings(StrictModel):
 
 
 class TrackingSettings(StrictModel):
+    delegate: Literal["CPU", "GPU"] = "CPU"
     max_hands: int = Field(default=2, ge=1, le=4)
     detection_confidence: float = Field(default=0.55, ge=0, le=1)
     presence_confidence: float = Field(default=0.55, ge=0, le=1)

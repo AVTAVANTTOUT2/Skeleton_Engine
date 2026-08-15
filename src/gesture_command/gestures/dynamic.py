@@ -129,8 +129,11 @@ class DynamicGestureRecognizer:
                 name = "swipe_right" if dx > 0 else "swipe_left"
             else:
                 name = "swipe_down" if dy > 0 else "swipe_up"
-        elif 0.40 <= duration <= 1.4 and not horizontal:
-            name = "lower_hand" if dy > 0 else "raise_hand"
+        elif 0.40 <= duration <= 1.4:
+            if horizontal:
+                name = "move_left_right" if dx > 0 else "move_right_left"
+            else:
+                name = "lower_hand" if dy > 0 else "raise_hand"
         else:
             return None
         confidence = min(0.98, 0.48 + 0.28 * linearity + 0.24 * min(1.0, speed / 0.7))

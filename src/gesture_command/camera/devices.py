@@ -59,7 +59,7 @@ def _opencv_devices(max_devices: int) -> list[CameraDevice]:
     import cv2
 
     result: list[CameraDevice] = []
-    backend = getattr(cv2, "CAP_AVFOUNDATION", cv2.CAP_ANY)
+    backend = getattr(cv2, "CAP_AVFOUNDATION", getattr(cv2, "CAP_ANY", 0))
     for index in range(max(0, min(max_devices, 32))):
         capture = cv2.VideoCapture(index, backend)
         try:

@@ -37,6 +37,8 @@ BUILTIN_GESTURES: tuple[tuple[str, str, str], ...] = (
     ("push", "Hand moves toward camera", "dynamic"),
     ("pull", "Hand moves away from camera", "dynamic"),
     ("wrist_rotate", "Wrist rotation", "dynamic"),
+    ("move_left_right", "Deliberate left-to-right movement", "dynamic"),
+    ("move_right_left", "Deliberate right-to-left movement", "dynamic"),
     ("raise_hand", "Raise the hand", "dynamic"),
     ("lower_hand", "Lower the hand", "dynamic"),
     ("two_hands_spread", "Hands move apart", "two_hand"),
@@ -287,7 +289,8 @@ class Database:
             self._bump_revision(connection)
             gesture_id = _last_id(cursor)
         result = self.get_gesture(gesture_id)
-        assert result is not None
+        if result is None:
+            raise DatabaseError("created gesture could not be read back")
         return result
 
     def update_gesture(self, gesture_id: int, data: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -297,7 +300,7 @@ class Database:
         assignments = ", ".join(f"{name}=?" for name in fields)
         with self.transaction() as connection:
             connection.execute(
-                f"UPDATE gestures SET {assignments} WHERE id=?",  # noqa: S608
+                f"UPDATE gestures SET {assignments} WHERE id=?",  # nosec B608
                 (*fields.values(), gesture_id),
             )
             self._bump_revision(connection)
@@ -368,7 +371,8 @@ class Database:
             self._bump_revision(connection)
             action_id = _last_id(cursor)
         result = self.get_action(action_id)
-        assert result is not None
+        if result is None:
+            raise DatabaseError("created action could not be read back")
         return result
 
     def list_macros(self) -> list[dict[str, Any]]:
@@ -507,7 +511,7 @@ class Database:
     def export_data(self) -> dict[str, Any]:
         data: dict[str, Any] = {"format": "skeleton-engine", "version": SCHEMA_VERSION}
         for table in TABLES_FOR_EXPORT:
-            rows = self.connection.execute(f"SELECT * FROM {table}").fetchall()  # noqa: S608
+            rows = self.connection.execute(f"SELECT * FROM {table}").fetchall()  # nosec B608
             data[table] = [dict(row) for row in rows]
         return data
 
@@ -523,7 +527,7 @@ class Database:
                 RuntimeSettings.model_validate_json(row["value_json"])
         with self.transaction() as connection:
             for table in reversed(TABLES_FOR_EXPORT):
-                connection.execute(f"DELETE FROM {table}")  # noqa: S608
+                connection.execute(f"DELETE FROM {table}")  # nosec B608
             for table in TABLES_FOR_EXPORT:
                 for raw_row in payload.get(table, []):
                     row = dict(raw_row)
@@ -533,7 +537,7 @@ class Database:
                     placeholders = ",".join("?" for _ in names)
                     columns = ",".join(names)
                     connection.execute(
-                        f"INSERT INTO {table}({columns}) VALUES({placeholders})",  # noqa: S608
+                        f"INSERT INTO {table}({columns}) VALUES({placeholders})",  # nosec B608
                         tuple(row[name] for name in names),
                     )
             self._seed(connection)

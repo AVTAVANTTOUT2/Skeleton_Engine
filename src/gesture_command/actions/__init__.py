@@ -2,7 +2,11 @@
 
 from gesture_command.actions.executor import ActionExecutor, ActionQueueFull
 from gesture_command.actions.models import ActionSpec, ActionType
-from gesture_command.actions.security import ActionSecurity, LocalTokenStore
+from gesture_command.actions.security import (
+    ActionSecurity,
+    LocalTokenStore,
+    contains_dangerous_definition,
+)
 
 __all__ = [
     "ActionExecutor",
@@ -11,4 +15,5 @@ __all__ = [
     "ActionSpec",
     "ActionType",
     "LocalTokenStore",
+    "contains_dangerous_definition",
 ]

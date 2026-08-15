@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import shlex
-import subprocess
+import subprocess  # nosec B404
 import threading
 from collections.abc import Sequence
 from typing import Any
@@ -184,7 +184,7 @@ class MacOSController:
     def open_application(self, application: str) -> None:
         if not application or len(application) > 256 or "\x00" in application:
             raise PlatformError("invalid application name")
-        result = subprocess.run(
+        result = subprocess.run(  # nosec B603
             ["/usr/bin/open", "-a", application],
             capture_output=True,
             text=True,
@@ -197,7 +197,7 @@ class MacOSController:
     def run_shortcut(self, name: str) -> None:
         if not name or len(name) > 256 or "\x00" in name:
             raise PlatformError("invalid shortcut name")
-        result = subprocess.run(
+        result = subprocess.run(  # nosec B603
             ["/usr/bin/shortcuts", "run", name],
             capture_output=True,
             text=True,
@@ -210,7 +210,7 @@ class MacOSController:
     def run_applescript(self, script: str, timeout: float = 10) -> str:
         if not script or len(script) > 100_000 or "\x00" in script:
             raise PlatformError("invalid AppleScript")
-        result = subprocess.run(
+        result = subprocess.run(  # nosec B603
             ["/usr/bin/osascript", "-e", script],
             capture_output=True,
             text=True,

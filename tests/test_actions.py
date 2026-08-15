@@ -2,7 +2,12 @@ import time
 
 import pytest
 
-from gesture_command.actions import ActionExecutor, ActionSecurity, ActionSpec
+from gesture_command.actions import (
+    ActionExecutor,
+    ActionSecurity,
+    ActionSpec,
+    contains_dangerous_definition,
+)
 from gesture_command.database import Database
 from gesture_command.macos.screens import DisplayInfo, ScreenTopology
 from tests.helpers import FakePlatform
@@ -88,3 +93,12 @@ def test_external_http_is_blocked_by_default() -> None:
     security = ActionSecurity()
     with pytest.raises(PermissionError):
         security.ensure_http_allowed(ActionSpec(type="http", url="https://example.com"))
+
+
+def test_import_scanner_finds_nested_executable_definitions() -> None:
+    assert contains_dangerous_definition(
+        {"macro_steps": [{"action_json": '{"type":"applescript","script":"return 1"}'}]}
+    )
+    assert not contains_dangerous_definition(
+        {"actions": [{"type": "keypress", "config": {"keys": "cmd+t"}}]}
+    )

@@ -32,6 +32,9 @@ class CompositeRecognizer:
             raise ValueError("combination requires both left and right hands")
         self._combinations[name] = HandCombination(name, values["left"], values["right"])
 
+    def clear_registered(self) -> None:
+        self._combinations.clear()
+
     def recognize(
         self,
         hands: list[HandObservation],

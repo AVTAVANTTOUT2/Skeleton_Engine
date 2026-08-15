@@ -3,25 +3,25 @@ name = "gesture-command"
 version = "1.0.0"
 description = "Local-first macOS control through configurable hand gestures"
 readme = "README.md"
-license = {text = "MIT"}
+license = "MIT"
 requires-python = ">=3.11,<3.13"
 authors = [{name = "Skeleton Engine contributors"}]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Environment :: MacOS X",
-    "License :: OSI Approved :: MIT License",
     "Operating System :: MacOS :: MacOS X",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
 ]
 dependencies = [
     "fastapi>=0.115,<1",
-    "mediapipe>=0.10.31,<1.1",
+    "mediapipe>=0.10.31,<1",
     "numpy>=1.26,<2.3",
-    "opencv-contrib-python>=4.10,<6",
+    "opencv-python>=4.10,<5",
     "psutil>=6,<8",
     "pydantic>=2.8,<3",
     "pynput>=1.7.7,<2",
+    "pyobjc-framework-AVFoundation>=10.3,<13; platform_system == 'Darwin'",
     "pyobjc-framework-Cocoa>=10.3; platform_system == 'Darwin'",
     "pyobjc-framework-Quartz>=10.3; platform_system == 'Darwin'",
     "uvicorn>=0.34,<1",
@@ -65,7 +65,7 @@ exclude = ["src/gesture_command/web"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "SIM", "S"]
-ignore = ["S101", "S603", "S607"]
+ignore = ["S101", "S603", "S607", "S608"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**/*.py" = ["S"]

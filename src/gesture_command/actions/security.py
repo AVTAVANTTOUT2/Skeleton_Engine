@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import hmac
+import json
 import os
 import re
 import secrets
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlparse
 
 from gesture_command.actions.models import ActionSpec, ActionType
@@ -95,3 +97,20 @@ class LocalTokenStore:
 
     def verify(self, candidate: str | None) -> bool:
         return candidate is not None and hmac.compare_digest(self.get_or_create(), candidate)
+
+
+def contains_dangerous_definition(value: Any) -> bool:
+    """Find executable definitions in nested export/import payloads."""
+    if isinstance(value, dict):
+        if value.get("type") in {item.value for item in DANGEROUS_TYPES}:
+            return True
+        return any(contains_dangerous_definition(item) for item in value.values())
+    if isinstance(value, list):
+        return any(contains_dangerous_definition(item) for item in value)
+    if isinstance(value, str):
+        try:
+            parsed = json.loads(value)
+        except (json.JSONDecodeError, TypeError):
+            return False
+        return parsed != value and contains_dangerous_definition(parsed)
+    return False
