@@ -1,10 +1,14 @@
-# User commands
-- Development environment: `make dev`.
-- Targeted/all Python tests: `make test`.
-- Full build checks: `make build`.
-- User install/uninstall: `make install`, `make uninstall`.
-- Run headless engine/API: `gesture-command daemon`.
+# User and developer commands
+- Reproducible dev environment: `uv sync --locked --extra dev --python 3.12`.
+- Full lint/type/frontend/Python suite: `make test`.
+- Security scan: `make security`.
+- Dashboard + wheel/sdist: `make build`.
+- Unsigned local menu-bar app: `make app`.
+- Install: `./install.sh`; install with login service: `./install.sh --service`.
+- Model setup: `gesture-command model-install`.
+- Foreground headless engine/API: `gesture-command daemon`; detached: `gesture-command start`.
 - Diagnostics: `gesture-command doctor`.
-- Dashboard: `gesture-command dashboard`.
-- Service lifecycle: `gesture-command service-install|service-uninstall|service-status|service-restart`.
-- On Darwin, inspect OS/display/camera with `sw_vers` and `system_profiler SPDisplaysDataType|SPCameraDataType`.
+- Dashboard: `gesture-command dashboard` or http://127.0.0.1:8765.
+- Service: `gesture-command service-install|service-uninstall|service-status|service-restart`.
+- Configuration: `gesture-command config export|import|backup|reset`.
+- Build app validation: `plutil -lint dist/SkeletonEngine.app/Contents/Info.plist`.
