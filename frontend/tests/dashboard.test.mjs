@@ -32,3 +32,16 @@ test("client never sends a raw dangerous action to the test endpoint", async () 
   assert.doesNotMatch(javascript, /0\.0\.0\.0/);
 });
 
+test("visual builders expose every executable action family", async () => {
+  const html = await readFile(path.join(root, "src/index.html"), "utf8");
+  const javascript = await readFile(path.join(root, "src/assets/app.js"), "utf8");
+  for (const type of [
+    "keypress", "text", "mouse_click", "mouse_down", "mouse_up", "scroll",
+    "system", "media", "window", "open_app", "shortcut", "http", "shell",
+    "applescript",
+  ]) assert.match(html, new RegExp(`value="${type}"`));
+  for (const type of ["shell", "applescript", "http", "macro"]) {
+    assert.match(javascript, new RegExp(`value="${type}"`));
+  }
+  assert.match(html, /left:fist\+right:open_palm/);
+});
