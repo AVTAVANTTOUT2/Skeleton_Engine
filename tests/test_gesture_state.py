@@ -30,3 +30,16 @@ def test_safety_arms_disarms_and_stop_bypasses_mode() -> None:
     assert safety.update([stop], 3) is None
     assert safety.update([detection("stop", 3.51, tracks=stop.track_ids)], 3.51) == "paused"
     assert safety.mode == SafetyMode.PAUSED
+
+
+def test_safety_ignores_low_confidence_disarm_gesture() -> None:
+    safety = SafetyController(
+        arm_dwell_ms=0,
+        disarm_dwell_ms=0,
+        disarm_confidence=0.85,
+    )
+    safety.arm()
+    assert safety.update([detection("fist", 1.0, confidence=0.7)], 1.0) is None
+    assert safety.mode == SafetyMode.ARMED
+    assert safety.update([detection("fist", 1.1, confidence=0.9)], 1.1) is None
+    assert safety.update([detection("fist", 1.1001, confidence=0.9)], 1.1001) == "disarmed"

@@ -81,11 +81,16 @@ class SafetySettings(StrictModel):
     arm_gesture: str = "open_palm"
     arm_dwell_ms: int = Field(default=700, ge=100, le=5000)
     disarm_gesture: str = "fist"
-    disarm_dwell_ms: int = Field(default=600, ge=100, le=5000)
+    disarm_dwell_ms: int = Field(default=1800, ge=100, le=5000)
     stop_dwell_ms: int = Field(default=1000, ge=300, le=5000)
     global_hotkey: str = "cmd+shift+g"
-    stability_threshold: float = Field(default=0.018, ge=0.001, le=0.2)
-    hand_loss_disarm_ms: int = Field(default=1500, ge=100, le=10000)
+    # Frame-to-frame landmark motion, in palm widths, still counted as "holding a
+    # pose". Measured at ~17 FPS with 1.5px of MediaPipe jitter: a motionless hand
+    # reads ~0.046, steering the cursor ~0.14, a swipe ~0.5. The old 0.018 sat
+    # below even a perfectly still hand, so static gestures were gated out.
+    stability_threshold: float = Field(default=0.12, ge=0.001, le=1.0)
+    hand_loss_disarm_ms: int = Field(default=8000, ge=100, le=60000)
+    disarm_confidence: float = Field(default=0.85, ge=0.5, le=1.0)
 
 
 class ApiSettings(StrictModel):

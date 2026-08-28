@@ -97,10 +97,12 @@ class RecordedGestureRecognizer:
         confidence = max(0.0, min(1.0, 1 - distance / self.match_threshold))
         return GestureDetection(
             name,
-            confidence * hand.confidence,
+            confidence,
             hand.handedness,
             (hand.track_id,),
             hand.timestamp,
             "custom",
-            {"dtw_distance": distance},
+            # See StaticGestureRecognizer.recognize: the handedness score is
+            # reported, never multiplied into the gesture confidence.
+            {"dtw_distance": distance, "hand_confidence": hand.confidence},
         )

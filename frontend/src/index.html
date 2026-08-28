@@ -14,6 +14,7 @@
         <nav aria-label="Administration">
           <button class="nav active" data-view="dashboard">Overview</button>
           <button class="nav" data-view="live">Live camera</button>
+          <button class="nav" data-view="tutorial">Tutorial</button>
           <button class="nav" data-view="gestures">Gestures</button>
           <button class="nav" data-view="actions">Actions</button>
           <button class="nav" data-view="mapping">Mapping</button>
@@ -62,6 +63,45 @@
             <div class="panel-title"><div><h3>Camera preview</h3><p>Annotated stream is generated only while enabled.</p></div><button id="preview-toggle" class="button primary">Enable preview</button></div>
             <div class="camera-stage"><div id="camera-placeholder"><span>◉</span><p>Preview disabled to save CPU</p></div><img id="camera-stream" alt="Live hand landmark stream" hidden /></div>
             <div class="camera-meta"><span id="live-hand">Hand: —</span><span id="live-gesture">Gesture: —</span><span id="live-confidence">Confidence: —</span><span id="live-fps">FPS: —</span></div>
+          </div>
+        </section>
+
+        <section class="view" id="view-tutorial">
+          <div class="panel">
+            <div class="panel-title">
+              <div><h3>Mode tuto</h3><p>Entraînez-vous geste par geste. Le moteur affiche en direct s'il vous reconnaît — et sinon, ce qui bloque.</p></div>
+              <button id="tutorial-toggle" class="button primary">Démarrer le tuto</button>
+            </div>
+            <div id="tutorial-banner" class="tutorial-banner"></div>
+          </div>
+          <div class="split tutorial-split">
+            <div class="panel camera-panel">
+              <div class="camera-stage">
+                <div id="tutorial-placeholder"><span>◉</span><p>Démarrez le tuto pour afficher la caméra</p></div>
+                <img id="tutorial-stream" alt="Flux caméra annoté" hidden />
+              </div>
+              <div class="tutorial-readout">
+                <div><span>Main</span><strong id="tuto-hand">—</strong></div>
+                <div><span>Stabilité</span><strong id="tuto-stability">—</strong></div>
+                <div><span>Sécurité</span><strong id="tuto-armed">—</strong></div>
+                <div><span>Réussis</span><strong id="tuto-passed">0</strong></div>
+              </div>
+              <div class="tutorial-hint" id="tuto-hint">Le tuto n'exécute aucune action : le mode test est activé automatiquement.</div>
+            </div>
+            <div class="panel">
+              <div class="panel-title">
+                <div><h3>Gestes à tester</h3><p>Cochez ceux que vous voulez travailler.</p></div>
+                <div class="row-actions"><button id="tutorial-all" class="button compact secondary">Tout</button><button id="tutorial-none" class="button compact secondary">Aucun</button></div>
+              </div>
+              <div id="tutorial-list" class="tutorial-list"></div>
+            </div>
+          </div>
+          <div class="panel">
+            <div class="panel-title">
+              <div><h3>Journal de diagnostic</h3><p>Chaque geste reconnu et l'étape exacte où il s'est arrêté. Le plus récent en haut.</p></div>
+              <div class="row-actions"><button id="tuto-log-copy" class="button compact secondary">Copier</button><button id="tuto-log-clear" class="button compact secondary">Vider</button></div>
+            </div>
+            <div id="tuto-log" class="tuto-log"><p class="empty">Démarrez le tuto pour enregistrer le journal.</p></div>
           </div>
         </section>
 

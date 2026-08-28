@@ -12,6 +12,7 @@ import psutil
 
 from gesture_command.actions import ActionExecutor, ActionSecurity
 from gesture_command.camera import CameraWorker
+from gesture_command.camera.devices import camera_error_message, list_cameras
 from gesture_command.config_models import RuntimeSettings
 from gesture_command.database import Database
 from gesture_command.domain import (
@@ -31,7 +32,10 @@ from gesture_command.gestures import (
     RecordedGestureRecognizer,
     SafetyController,
     StaticGestureRecognizer,
+    diagnostics,
+    pointer_reserved_gestures,
 )
+from gesture_command.gestures.coaching import StaticReading, dynamic_verdict, static_verdict
 from gesture_command.gestures.geometry import mean_landmark_motion
 from gesture_command.gestures.recording import normalize_sequence
 from gesture_command.macos import MacOSController
@@ -98,6 +102,14 @@ class GestureEngine:
         self._last_continuous_at = 0.0
         self._app_name: str | None = None
         self._bundle_id: str | None = None
+        self._last_camera_error: str | None = None
+        self._camera_message = ""
+        self._coaching_enabled = False
+        self._coach_frame: dict[str, Any] = {}
+        self._last_coaching_at = 0.0
+        self._dynamic_last_fired: dict[str, float] = {}
+        self.traces = diagnostics.TraceLog()
+        self._last_traced_motion: dict[str, Any] | None = None
         self._preview_enabled = False
         self._preview_jpeg: bytes | None = None
         self._preview_sequence = 0
@@ -127,7 +139,12 @@ class GestureEngine:
         try:
             self._start_hotkey()
             if self.camera is None:
-                self.camera = CameraWorker(self.settings.camera)
+                # Offer every enumerated device as a fallback: the configured index
+                # is only a guess at OpenCV's own device ordering.
+                self.camera = CameraWorker(
+                    self.settings.camera,
+                    candidates=[device.index for device in list_cameras(probe=False)],
+                )
             if self.tracker is None:
                 self.tracker = MediaPipeHandTracker(self.settings.tracking)
             self.camera.start()
@@ -135,53 +152,69 @@ class GestureEngine:
             tracking_fps = 0.0
             last_tracking = 0.0
             while not self._stop.is_set():
-                if (
-                    self._reload.is_set()
-                    or self.database.config_revision() != self.snapshot.config_revision
-                ):
-                    self._apply_reload()
-                camera_frame = self.camera.read_latest(sequence, timeout=0.25)
-                now = time.monotonic()
-                if camera_frame is None:
-                    camera_error = getattr(self.camera, "error", None)
-                    if camera_error:
-                        self._set_snapshot(last_error=f"CameraError: {camera_error}")
-                    self._handle_no_hands(now)
-                    self._update_metrics(now)
-                    continue
-                sequence = camera_frame.sequence
-                frame = camera_frame.image
-                if self.settings.camera.mirror:
-                    import cv2
+                try:
+                    if (
+                        self._reload.is_set()
+                        or self.database.config_revision() != self.snapshot.config_revision
+                    ):
+                        self._apply_reload()
+                    camera_frame = self.camera.read_latest(sequence, timeout=0.25)
+                    now = time.monotonic()
+                    if camera_frame is None:
+                        camera_error = getattr(self.camera, "error", None)
+                        if camera_error:
+                            # Reading TCC status costs a round trip into AVFoundation,
+                            # so only re-derive the message when the fault changes.
+                            if camera_error != self._last_camera_error:
+                                self._last_camera_error = str(camera_error)
+                                self._camera_message = camera_error_message(str(camera_error))
+                            self._set_snapshot(last_error=self._camera_message)
+                        # A missed frame is not evidence that hands disappeared — only empty
+                        # observations from a real frame may advance the hand-loss disarm timer.
+                        self._update_metrics(now)
+                        continue
+                    sequence = camera_frame.sequence
+                    frame = camera_frame.image
+                    if self.settings.camera.mirror:
+                        import cv2
 
-                    frame = cv2.flip(frame, 1)
-                tracking_started = time.monotonic()
-                hands = self.tracker.process(frame, camera_frame.captured_at)
-                tracking_finished = time.monotonic()
-                if last_tracking:
-                    instantaneous = 1 / max(1e-6, tracking_finished - last_tracking)
-                    tracking_fps = (
-                        instantaneous
-                        if tracking_fps == 0
-                        else 0.9 * tracking_fps + 0.1 * instantaneous
+                        frame = cv2.flip(frame, 1)
+                    tracking_started = time.monotonic()
+                    hands = self.tracker.process(frame, camera_frame.captured_at)
+                    tracking_finished = time.monotonic()
+                    if last_tracking:
+                        instantaneous = 1 / max(1e-6, tracking_finished - last_tracking)
+                        tracking_fps = (
+                            instantaneous
+                            if tracking_fps == 0
+                            else 0.9 * tracking_fps + 0.1 * instantaneous
+                        )
+                    last_tracking = tracking_finished
+                    detections = self._recognize(hands)
+                    self._process_detections(hands, detections, now)
+                    self._make_preview(frame, hands, detections)
+                    active_index = getattr(self.camera, "active_index", None)
+                    if active_index is not None and active_index != self.snapshot.camera_index:
+                        self._set_snapshot(
+                            camera_index=active_index,
+                            camera_name=self._camera_name(active_index),
+                        )
+                    self._set_snapshot(
+                        running=True,
+                        capture_fps=float(getattr(self.camera, "capture_fps", 0.0)),
+                        tracking_fps=tracking_fps,
+                        hands_detected=len(hands),
+                        gesture_latency_ms=(tracking_finished - tracking_started) * 1000,
+                        current_gesture=detections[0].name if detections else None,
+                        confidence=detections[0].confidence if detections else 0.0,
+                        last_error=None,
                     )
-                last_tracking = tracking_finished
-                detections = self._recognize(hands)
-                self._process_detections(hands, detections, now)
-                self._make_preview(frame, hands, detections)
-                self._set_snapshot(
-                    capture_fps=float(getattr(self.camera, "capture_fps", 0.0)),
-                    tracking_fps=tracking_fps,
-                    hands_detected=len(hands),
-                    gesture_latency_ms=(tracking_finished - tracking_started) * 1000,
-                    current_gesture=detections[0].name if detections else None,
-                    confidence=detections[0].confidence if detections else 0.0,
-                    last_error=None,
-                )
-                self._update_metrics(now)
-        except Exception as exc:
-            self._set_snapshot(last_error=f"{type(exc).__name__}: {exc}")
-            self.event_bus.publish("engine_error", {"error": self.snapshot.last_error})
+                    self._update_metrics(now)
+                except Exception as exc:
+                    # Keep the vision loop alive; a single bad frame must not tear down the engine.
+                    self._set_snapshot(last_error=f"{type(exc).__name__}: {exc}")
+                    self.event_bus.publish("engine_error", {"error": self.snapshot.last_error})
+                    self._stop.wait(0.05)
         finally:
             self._running.clear()
             self._set_snapshot(running=False)
@@ -198,12 +231,14 @@ class GestureEngine:
 
     def stop(self, timeout: float = 5.0) -> None:
         self._stop.set()
-        if self.camera is not None:
-            self.camera.stop()
         if self._thread and self._thread is not threading.current_thread():
             self._thread.join(timeout)
             if not self._thread.is_alive():
                 self._thread = None
+        elif self.camera is not None:
+            # Engine thread already gone (or never started); release capture here.
+            self.camera.stop()
+            self.camera = None
         self._release_all("stop requested")
 
     def close(self) -> None:
@@ -236,6 +271,65 @@ class GestureEngine:
 
     def request_reload(self) -> None:
         self._reload.set()
+
+    def _trace(self, gesture: str, kind: str, stage: str, at: float, **detail: Any) -> None:
+        """Record one gesture outcome, but only while the tutorial is watching.
+
+        Gated on coaching so the vision loop stays free of bookkeeping in normal
+        use — this runs per detection, per frame.
+        """
+        if not self._coaching_enabled:
+            return
+        self.traces.add(diagnostics.Trace(time.time(), gesture, kind, stage, detail))
+
+    def _trace_motion(self, at: float) -> None:
+        """Log the measured stroke whenever a movement produced no gesture.
+
+        This is the only place the geometry gates become visible: without it, a
+        stroke rejected on displacement and a stroke misread as a swipe both look
+        like 'nothing happened'.
+        """
+        if not self._coaching_enabled:
+            return
+        measured = getattr(self.dynamic, "last_linear", None)
+        if not measured or measured == self._last_traced_motion:
+            return
+        self._last_traced_motion = measured
+        outcome = measured.get("outcome")
+        if outcome is None and measured.get("rejected_by") is None:
+            return
+        self.traces.add(
+            diagnostics.Trace(
+                time.time(),
+                str(outcome or "—"),
+                "motion",
+                diagnostics.MOTION_REJECTED if outcome is None else diagnostics.OUTRANKED,
+                dict(measured),
+            )
+        )
+
+    def logs(self, limit: int = 200) -> list[dict[str, Any]]:
+        return self.traces.entries(limit=limit, newest_first=True)
+
+    def _camera_name(self, index: int) -> str:
+        """Label the live device without claiming more than we can verify.
+
+        OpenCV picks cameras by its own index order and never tells us which
+        device it opened. Our AVFoundation list orders them differently, so
+        borrowing a name from it produced confident, wrong labels — index 1 was
+        reported as "OBS Virtual Camera" while actually showing the built-in
+        webcam. Only name the device when there is nothing to confuse it with.
+        """
+        devices = list_cameras(probe=False)
+        if len(devices) == 1:
+            return devices[0].name
+        return f"Camera {index}"
+
+    def set_coaching_enabled(self, enabled: bool) -> None:
+        """Tutorial mode. Off by default: it scores every gesture on every frame."""
+        self._coaching_enabled = enabled
+        if not enabled:
+            self._coach_frame = {}
 
     def set_preview_enabled(self, enabled: bool) -> None:
         self._preview_enabled = enabled
@@ -323,6 +417,15 @@ class GestureEngine:
                 previous is None
                 or mean_landmark_motion(previous, hand) <= self.settings.safety.stability_threshold
             )
+            if self._coaching_enabled:
+                self._coach_frame = {
+                    "scores": self.static.scores(hand),
+                    "stable": stable,
+                    "motion": 0.0
+                    if previous is None
+                    else round(mean_landmark_motion(previous, hand), 4),
+                    "hand": hand.handedness.value,
+                }
             static = self.static.recognize(hand, thresholds)
             if static and (stable or static.name == "fist"):
                 static_by_track[hand.track_id] = static
@@ -341,11 +444,14 @@ class GestureEngine:
                     results.append(custom)
             self._previous_hands[hand.track_id] = hand
         active_ids = {hand.track_id for hand in hands}
-        self._continuous = {
-            track_id: recognizer
-            for track_id, recognizer in self._continuous.items()
-            if track_id in active_ids
-        }
+        self._continuous = defaultdict(
+            ContinuousRecognizer,
+            {
+                track_id: recognizer
+                for track_id, recognizer in self._continuous.items()
+                if track_id in active_ids
+            },
+        )
         self._previous_hands = {
             track_id: hand
             for track_id, hand in self._previous_hands.items()
@@ -396,11 +502,38 @@ class GestureEngine:
         active_ids = {hand.track_id for hand in hands}
         self.states.mark_missing(active_ids, now)
         self._refresh_frontmost_app(now)
+        reserved = pointer_reserved_gestures(self.settings.mouse)
+        routed_states: dict[str, str] = {}
+        fired_names: set[str] = set()
         for detection in detections:
+            if detection.kind == "dynamic":
+                self._dynamic_last_fired[detection.name] = now
             if detection.name in {"stop", self.safety.arm_gesture, self.safety.disarm_gesture}:
+                continue
+            if detection.name in reserved:
+                # Cursor mode already acts on this pose (click / scroll); firing a
+                # mapped action too meant every click also ran the mapping.
+                self._trace(detection.name, detection.kind, diagnostics.RESERVED, now)
                 continue
             policy = self._policies.get(detection.name, GesturePolicy())
             routed = self.states.update(detection, policy)
+            routed_states[detection.name] = routed.state
+            if routed.fired:
+                fired_names.add(detection.name)
+            else:
+                self._trace(
+                    detection.name,
+                    detection.kind,
+                    {
+                        "idle": diagnostics.BELOW_CONFIDENCE,
+                        "detecting": diagnostics.DWELL,
+                        "cooldown": diagnostics.COOLDOWN,
+                    }.get(routed.state, routed.state),
+                    now,
+                    confidence=round(detection.confidence, 3),
+                    threshold=policy.confidence_threshold,
+                    dwell_progress=round(routed.dwell_progress, 2),
+                )
             payload = {
                 "gesture": detection.name,
                 "hand": str(detection.hand),
@@ -411,6 +544,14 @@ class GestureEngine:
                 "fired": routed.fired,
             }
             self.event_bus.publish("gesture", payload)
+            if routed.fired and not self.safety.actions_allowed:
+                self._trace(
+                    detection.name,
+                    detection.kind,
+                    diagnostics.NOT_ARMED,
+                    now,
+                    safety_mode=self.safety.mode.value,
+                )
             if routed.fired and self.safety.actions_allowed:
                 action = self.router.route(
                     detection,
@@ -420,6 +561,81 @@ class GestureEngine:
                 )
                 if action:
                     self._submit_action(action, detection)
+                    self._trace(
+                        detection.name,
+                        detection.kind,
+                        diagnostics.TEST_MODE
+                        if self.settings.test_mode
+                        else diagnostics.DISPATCHED,
+                        now,
+                        action=action["name"],
+                        application=self._app_name,
+                    )
+                else:
+                    # Recognised perfectly and still nothing happens: the active
+                    # profile simply has no mapping for it. Indistinguishable from
+                    # a recognition failure without this line.
+                    self._trace(
+                        detection.name,
+                        detection.kind,
+                        diagnostics.NO_MAPPING,
+                        now,
+                        application=self._app_name,
+                    )
+        self._publish_coaching(routed_states, fired_names, reserved, now)
+
+    def _publish_coaching(
+        self,
+        routed_states: dict[str, str],
+        fired_names: set[str],
+        reserved: set[str],
+        now: float,
+    ) -> None:
+        """Stream why each gesture did or did not fire, for tutorial mode."""
+        if not self._coaching_enabled or now - self._last_coaching_at < 0.12:
+            return
+        self._last_coaching_at = now
+        frame = self._coach_frame
+        scores: dict[str, float] = frame.get("scores", {})
+        ranked = sorted(scores.items(), key=lambda item: item[1], reverse=True)
+        top_name = ranked[0][0] if ranked else None
+        gestures: dict[str, Any] = {}
+        for name, score in scores.items():
+            policy = self._policies.get(name, GesturePolicy())
+            gestures[name] = static_verdict(
+                StaticReading(name, score, policy.confidence_threshold, policy.enabled),
+                # Only the best-scoring pose can be blocked by a near tie; for the
+                # rest the informative signal is their own distance to threshold.
+                runner_up=ranked[1] if name == top_name and len(ranked) > 1 else None,
+                ambiguity_margin=self.static.ambiguity_margin,
+                stable=bool(frame.get("stable", False)),
+                reserved=name in reserved,
+                routed_state=routed_states.get(name),
+                fired=name in fired_names,
+            )
+        for name, policy in self._policies.items():
+            if name in gestures or policy.kind == "static":
+                continue
+            last = self._dynamic_last_fired.get(name)
+            gestures[name] = dynamic_verdict(
+                name,
+                enabled=policy.enabled,
+                fired=name in fired_names,
+                seconds_since_fired=None if last is None else now - last,
+            )
+        self.event_bus.publish(
+            "coaching",
+            {
+                "hands": len(self._previous_hands),
+                "hand": frame.get("hand"),
+                "stable": bool(frame.get("stable", False)),
+                "motion": frame.get("motion", 0.0),
+                "stability_threshold": self.settings.safety.stability_threshold,
+                "armed": self.safety.actions_allowed,
+                "reserved": sorted(reserved),
+                "gestures": gestures,
+            },
+        )
 
     def _submit_action(self, action: dict[str, Any], detection: GestureDetection) -> None:
         try:
@@ -548,7 +764,12 @@ class GestureEngine:
     def _restart_vision(self, camera_changed: bool, tracker_changed: bool) -> None:
         if camera_changed and self.camera is not None:
             self.camera.stop()
-            self.camera = CameraWorker(self.settings.camera)
+            # Keep the fallback list here too, or picking a camera by hand would
+            # strand the engine on a silent device with no way back.
+            self.camera = CameraWorker(
+                self.settings.camera,
+                candidates=[device.index for device in list_cameras(probe=False)],
+            )
             self.camera.start()
         if tracker_changed and self.tracker is not None:
             self.tracker.close()
@@ -563,6 +784,7 @@ class GestureEngine:
                 row["hysteresis"],
                 bool(row["enabled"]),
                 row["hand"],
+                row["kind"],
             )
             for row in self.database.list_gestures()
         }
@@ -600,6 +822,7 @@ class GestureEngine:
             disarm_gesture=safety.disarm_gesture,
             disarm_dwell_ms=safety.disarm_dwell_ms,
             stop_dwell_ms=safety.stop_dwell_ms,
+            disarm_confidence=safety.disarm_confidence,
         )
 
     def _set_snapshot(self, **changes: Any) -> None:

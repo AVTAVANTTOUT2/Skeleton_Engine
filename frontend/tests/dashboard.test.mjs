@@ -18,6 +18,7 @@ test("dashboard exposes every administration section", async () => {
     "profiles",
     "calibration",
     "logs",
+    "tutorial",
   ]) {
     assert.match(html, new RegExp(`data-view="${section}"`));
     assert.match(html, new RegExp(`id="view-${section}"`));
@@ -44,4 +45,17 @@ test("visual builders expose every executable action family", async () => {
     assert.match(javascript, new RegExp(`value="${type}"`));
   }
   assert.match(html, /left:fist\+right:open_palm/);
+});
+
+test("tutorial mode consumes coaching events and never fires real actions", async () => {
+  const javascript = await readFile(path.join(root, "src/assets/app.js"), "utf8");
+  // Feedback arrives on the websocket, not by polling.
+  assert.match(javascript, /event\.type === "coaching"/);
+  assert.match(javascript, /\/api\/coaching/);
+  // Starting the tutorial must force test mode on, so practising cannot fire actions.
+  assert.match(javascript, /api\/engine\/test-mode[\s\S]{0,120}enabled: true/);
+  // Every verdict the backend can emit needs a label.
+  for (const verdict of ["fired", "holding", "cooldown", "close", "low", "ambiguous", "moving", "reserved", "disabled", "waiting"]) {
+    assert.match(javascript, new RegExp(`${verdict}:`), verdict);
+  }
 });

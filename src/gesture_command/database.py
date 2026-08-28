@@ -184,7 +184,7 @@ class Database:
                         description TEXT NOT NULL DEFAULT '',
                         kind TEXT NOT NULL DEFAULT 'static',
                         enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
-                        confidence_threshold REAL NOT NULL DEFAULT 0.75,
+                        confidence_threshold REAL NOT NULL DEFAULT 0.50,
                         dwell_ms INTEGER NOT NULL DEFAULT 350,
                         cooldown_ms INTEGER NOT NULL DEFAULT 700,
                         hysteresis REAL NOT NULL DEFAULT 0.08,
@@ -278,7 +278,7 @@ class Database:
                 """INSERT OR IGNORE INTO gestures
                 (name, description, kind, enabled, confidence_threshold, dwell_ms,
                  cooldown_ms, hysteresis, hand, metadata_json)
-                VALUES(?, ?, ?, ?, 0.75, 350, 700, 0.08, 'Any', '{}')""",
+                VALUES(?, ?, ?, ?, 0.50, 350, 700, 0.08, 'Any', '{}')""",
                 (name, description, kind, enabled),
             )
         connection.execute(
@@ -707,7 +707,7 @@ def _validate_gesture(data: Mapping[str, Any], *, partial: bool) -> dict[str, An
         "description": "",
         "kind": "custom",
         "enabled": True,
-        "confidence_threshold": 0.75,
+        "confidence_threshold": 0.50,
         "dwell_ms": 350,
         "cooldown_ms": 700,
         "hysteresis": 0.08,

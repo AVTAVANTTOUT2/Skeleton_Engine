@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict, deque
+from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Any
 
 from gesture_command.domain import GestureDetection, HandObservation
 from gesture_command.gestures.geometry import (
@@ -13,6 +15,44 @@ from gesture_command.gestures.geometry import (
     path_length,
     wrist_rotation,
 )
+
+SWIPE_MAX_DURATION = 0.9
+"""Longest burst still read as a swipe rather than a slow directional drag."""
+
+SWIPE_MIN_SPEED = 0.34
+"""Frame-normalised speed separating a flick from a deliberate slow drag."""
+
+RETURN_STROKE_SECONDS = 1.6
+"""How long after a directional gesture its mirror image is treated as the hand
+travelling home rather than as a new command."""
+
+#: Directional gestures you cannot perform twice without moving back in between.
+#: Circles are deliberately absent: they need no return stroke, so clockwise
+#: followed by anticlockwise really is two commands.
+OPPOSITE_GESTURES = {
+    "swipe_left": "swipe_right",
+    "swipe_right": "swipe_left",
+    "swipe_up": "swipe_down",
+    "swipe_down": "swipe_up",
+    "move_left_right": "move_right_left",
+    "move_right_left": "move_left_right",
+    "raise_hand": "lower_hand",
+    "lower_hand": "raise_hand",
+    "push": "pull",
+    "pull": "push",
+}
+
+
+def _peak_speed(points: Sequence[TrajectoryPoint]) -> float:
+    """Fastest segment in the window, used to rule out a burst inside a drag."""
+    fastest = 0.0
+    for previous, current in zip(points, points[1:], strict=False):
+        dt = current.timestamp - previous.timestamp
+        if dt <= 0:
+            continue
+        step = math.hypot(current.x - previous.x, current.y - previous.y)
+        fastest = max(fastest, step / dt)
+    return fastest
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,7 +111,8 @@ class DynamicGestureRecognizer:
     def __init__(self, history: LandmarkHistory | None = None, cooldown_seconds: float = 0.8):
         self.history = history or LandmarkHistory()
         self.cooldown_seconds = cooldown_seconds
-        self._last_fired: dict[tuple[str, str], float] = {}
+        self._last_fired: dict[str, tuple[str, float]] = {}
+        self.last_linear: dict[str, Any] | None = None
 
     def update(self, hand: HandObservation) -> GestureDetection | None:
         points = self.history.add(hand)
@@ -90,52 +131,131 @@ class DynamicGestureRecognizer:
         if not candidates:
             return None
         name, confidence, metadata = max(candidates, key=lambda item: item[1])
-        key = (hand.track_id, name)
-        if hand.timestamp - self._last_fired.get(key, -math.inf) < self.cooldown_seconds:
+        # Refractory is per hand, not per gesture name: a per-name cooldown let a
+        # swipe and the return stroke that undoes it both through.
+        previous_name, previous_at = self._last_fired.get(hand.track_id, ("", -math.inf))
+        elapsed = hand.timestamp - previous_at
+        if elapsed < self.cooldown_seconds:
             return None
-        self._last_fired[key] = hand.timestamp
+        if elapsed < RETURN_STROKE_SECONDS and OPPOSITE_GESTURES.get(previous_name) == name:
+            return None
+        self._last_fired[hand.track_id] = (name, hand.timestamp)
         self.history.clear(hand.track_id)
         return GestureDetection(
             name=name,
-            confidence=confidence * hand.confidence,
+            confidence=confidence,
             hand=hand.handedness,
             track_ids=(hand.track_id,),
             timestamp=hand.timestamp,
             kind="dynamic",
-            metadata=metadata,
+            # See StaticGestureRecognizer.recognize: the handedness score is
+            # reported, never multiplied into the gesture confidence.
+            metadata={**metadata, "hand_confidence": hand.confidence},
         )
 
     def _recognize_linear(
         self, points: tuple[TrajectoryPoint, ...]
     ) -> tuple[str, float, dict[str, float]] | None:
+        """Read a swipe from the end of the track, slower drags from the whole track.
+
+        A swipe is a short burst performed by a hand that is *already* on camera —
+        in cursor mode it never leaves. Measuring start-to-end across the full 1.4s
+        history therefore always reported a duration past the 0.9s swipe budget, so
+        every swipe degraded into ``move_left_right``/``raise_hand``, which no
+        profile maps. Score the trailing sub-windows that fit the budget first.
+        """
+        best: tuple[str, float, dict[str, float]] | None = None
+        for start_index in range(len(points) - 1):
+            window = points[start_index:]
+            if window[-1].timestamp - window[0].timestamp > SWIPE_MAX_DURATION:
+                continue
+            if len(window) < 3:
+                break
+            candidate = self._linear_candidate(window)
+            if candidate is None or not candidate[0].startswith("swipe_"):
+                continue
+            if best is None or candidate[1] > best[1]:
+                best = candidate
+        fallback = self._linear_candidate(points)
+        # Record the whole-stroke view: it is the one that matches what the user
+        # thinks they just did, even when a shorter window won the classification.
+        self.last_linear = self.measure_linear(points)
+        if best is not None:
+            self.last_linear = {**self.last_linear, "outcome": best[0], "won_in_subwindow": True}
+        return best if best is not None else fallback
+
+    def measure_linear(self, points: tuple[TrajectoryPoint, ...]) -> dict[str, Any]:
+        """Every quantity the linear gates look at, plus which one decided.
+
+        Kept as data rather than control flow so tutorial mode can say "that was
+        0.7 units/s, above the 0.34 swipe threshold, so it became swipe_down"
+        instead of leaving the user to guess why brightness never moved.
+        """
         start, end = points[0], points[-1]
         duration = end.timestamp - start.timestamp
-        if duration < 0.18:
-            return None
         xy = [(point.x, point.y) for point in points]
         path = path_length(xy)
         dx, dy = end.x - start.x, end.y - start.y
         displacement = math.hypot(dx, dy)
-        if path < 0.23 or displacement < 0.23:
-            return None
         linearity = displacement / max(path, 1e-6)
         dominance = max(abs(dx), abs(dy)) / max(min(abs(dx), abs(dy)), 0.015)
-        if linearity < 0.70 or dominance < 1.65:
-            return None
-        speed = displacement / duration
+        speed = displacement / duration if duration > 0 else 0.0
+        peak = _peak_speed(points)
         horizontal = abs(dx) > abs(dy)
-        if speed >= 0.34 and duration <= 0.9:
+        measured: dict[str, Any] = {
+            "duration": round(duration, 3),
+            "path": round(path, 3),
+            "displacement": round(displacement, 3),
+            "linearity": round(linearity, 3),
+            "dominance": round(dominance, 2),
+            "speed": round(speed, 3),
+            "peak_speed": round(peak, 3),
+            "axis": "horizontal" if horizontal else "vertical",
+            "swipe_speed_threshold": SWIPE_MIN_SPEED,
+            "outcome": None,
+            "rejected_by": None,
+        }
+        if duration < 0.18:
+            measured["rejected_by"] = "duration_too_short"
+            return measured
+        if path < 0.23 or displacement < 0.23:
+            measured["rejected_by"] = "displacement"
+            return measured
+        if linearity < 0.70:
+            measured["rejected_by"] = "linearity"
+            return measured
+        if dominance < 1.65:
+            measured["rejected_by"] = "dominance"
+            return measured
+        if speed >= SWIPE_MIN_SPEED and duration <= SWIPE_MAX_DURATION:
             if horizontal:
-                name = "swipe_right" if dx > 0 else "swipe_left"
+                measured["outcome"] = "swipe_right" if dx > 0 else "swipe_left"
             else:
-                name = "swipe_down" if dy > 0 else "swipe_up"
-        elif 0.40 <= duration <= 1.4:
+                measured["outcome"] = "swipe_down" if dy > 0 else "swipe_up"
+        elif 0.40 <= duration <= 1.4 and peak < SWIPE_MIN_SPEED:
+            # A slow drag has to be slow the whole way through. Averaging speed over
+            # the window let an accelerating swipe read as a drag and fire first,
+            # clearing the history before the swipe window could ever qualify.
             if horizontal:
-                name = "move_left_right" if dx > 0 else "move_right_left"
+                measured["outcome"] = "move_left_right" if dx > 0 else "move_right_left"
             else:
-                name = "lower_hand" if dy > 0 else "raise_hand"
+                measured["outcome"] = "lower_hand" if dy > 0 else "raise_hand"
         else:
+            measured["rejected_by"] = "too_fast_for_a_drag" if peak >= SWIPE_MIN_SPEED else "timing"
+        return measured
+
+    def _linear_candidate(
+        self, points: tuple[TrajectoryPoint, ...]
+    ) -> tuple[str, float, dict[str, float]] | None:
+        measured = self.measure_linear(points)
+        name = measured["outcome"]
+        if name is None:
             return None
+        start, end = points[0], points[-1]
+        dx, dy = end.x - start.x, end.y - start.y
+        duration = end.timestamp - start.timestamp
+        linearity = float(measured["linearity"])
+        speed = float(measured["speed"])
         confidence = min(0.98, 0.48 + 0.28 * linearity + 0.24 * min(1.0, speed / 0.7))
         return (
             name,

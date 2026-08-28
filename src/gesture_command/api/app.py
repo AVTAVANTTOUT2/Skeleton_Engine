@@ -36,7 +36,8 @@ from gesture_command.actions import (
 from gesture_command.camera.devices import camera_authorization_status, list_cameras
 from gesture_command.database import Database
 from gesture_command.engine_runtime import GestureEngine
-from gesture_command.gestures import CompositeRecognizer
+from gesture_command.gestures import CompositeRecognizer, pointer_reserved_gestures
+from gesture_command.tutorial import tutorial_catalog
 
 
 class RequestModel(BaseModel):
@@ -125,6 +126,10 @@ class TestModeRequest(RequestModel):
 
 
 class PreviewRequest(RequestModel):
+    enabled: bool
+
+
+class CoachingRequest(RequestModel):
     enabled: bool
 
 
@@ -361,6 +366,36 @@ def create_app(
     def preview_state(payload: PreviewRequest, _: None = Depends(require_token)) -> dict[str, bool]:
         engine.set_preview_enabled(payload.enabled)
         return {"enabled": payload.enabled}
+
+    @app.post("/api/coaching")
+    def coaching_state(
+        payload: CoachingRequest, _: None = Depends(require_token)
+    ) -> dict[str, bool]:
+        engine.set_coaching_enabled(payload.enabled)
+        return {"enabled": payload.enabled}
+
+    @app.get("/api/tutorial/logs")
+    def tutorial_logs(limit: int = Query(default=200, ge=1, le=500)) -> dict[str, Any]:
+        """Where each gesture stopped, newest first. Populated while coaching is on."""
+        return {"entries": engine.logs(limit)}
+
+    @app.get("/api/tutorial")
+    def tutorial() -> dict[str, Any]:
+        settings = database.get_settings()
+        reserved = pointer_reserved_gestures(settings.mouse)
+        mappings = {
+            mapping["gesture_name"]: mapping["action_name"]
+            for profile in database.list_profiles()
+            for mapping in profile.get("mappings", [])
+        }
+        return {
+            "cursor_mode": settings.mouse.enabled,
+            "control_hand": settings.mouse.control_hand,
+            "arm_gesture": settings.safety.arm_gesture,
+            "disarm_gesture": settings.safety.disarm_gesture,
+            "reserved": sorted(reserved),
+            "gestures": tutorial_catalog(database.list_gestures(), mappings, reserved),
+        }
 
     @app.get("/api/recording")
     def recording_status() -> dict[str, Any]:

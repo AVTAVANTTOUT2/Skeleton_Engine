@@ -9,12 +9,15 @@ from gesture_command.domain import GestureDetection, RoutedGesture, SafetyMode
 
 @dataclass(frozen=True, slots=True)
 class GesturePolicy:
-    confidence_threshold: float = 0.75
+    confidence_threshold: float = 0.50
     dwell_ms: int = 350
     cooldown_ms: int = 700
     hysteresis: float = 0.08
     enabled: bool = True
     hand: str = "Any"
+    #: Registry kind (static / dynamic / two_hand / custom / reserved). Tutorial
+    #: feedback needs it to tell a pose you hold from a movement you perform.
+    kind: str = "static"
 
 
 @dataclass(slots=True)
@@ -89,6 +92,7 @@ class SafetyController:
         disarm_gesture: str = "fist",
         disarm_dwell_ms: int = 600,
         stop_dwell_ms: int = 1000,
+        disarm_confidence: float = 0.82,
     ):
         self.mode = SafetyMode.ARMED if start_armed else SafetyMode.DISARMED
         self.arm_gesture = arm_gesture
@@ -96,6 +100,7 @@ class SafetyController:
         self.disarm_gesture = disarm_gesture
         self.disarm_dwell_ms = disarm_dwell_ms
         self.stop_dwell_ms = stop_dwell_ms
+        self.disarm_confidence = disarm_confidence
         self._candidate: str | None = None
         self._candidate_since = 0.0
         self.last_reason = "startup"
@@ -133,7 +138,8 @@ class SafetyController:
         ):
             desired, dwell = "arm", self.arm_dwell_ms
         elif self.mode == SafetyMode.ARMED and any(
-            detection.name == self.disarm_gesture for detection in detections
+            detection.name == self.disarm_gesture and detection.confidence >= self.disarm_confidence
+            for detection in detections
         ):
             desired, dwell = "disarm", self.disarm_dwell_ms
         if desired is None:

@@ -48,3 +48,5 @@ def test_launch_agent_is_per_user_and_never_root(tmp_path) -> None:
     assert "UserName" not in payload
     assert b"daemon" in encoded
     assert b"sudo" not in encoded
+    args = payload["ProgramArguments"]
+    assert args[3:6] == ["--database", str(tmp_path / "db.sqlite3"), "daemon"]

@@ -1,3 +1,5 @@
+import contextlib
+import queue
 import time
 
 import numpy as np
@@ -102,19 +104,89 @@ def test_engine_loads_custom_two_hand_combinations(tmp_path) -> None:
     engine.close()
 
 
-def test_engine_surfaces_camera_reconnect_error_in_status(tmp_path) -> None:
+def test_recognize_accepts_new_track_ids_after_prune(tmp_path) -> None:
     database = Database(tmp_path / "db.sqlite3")
     database.initialize()
     platform = FakePlatform(ScreenTopology(provider=Provider()))
+    engine = GestureEngine(database, platform=platform)
+    first = [make_hand({8}, handedness=Handedness.RIGHT, track_id="right-1")]
+    engine._recognize(first)
+    second = [make_hand({8}, handedness=Handedness.LEFT, track_id="left-2")]
+    # Previously raised KeyError because _continuous was pruned into a plain dict.
+    detections = engine._recognize(second)
+    assert isinstance(detections, list)
+    engine.close()
+
+
+def _camera_error_after_start(tmp_path, monkeypatch, authorization: str) -> str:
+    monkeypatch.setattr(
+        "gesture_command.camera.devices.camera_authorization_status",
+        lambda: authorization,
+    )
+    database = Database(tmp_path / "db.sqlite3")
+    database.initialize()
     engine = GestureEngine(
         database,
-        platform=platform,
+        platform=FakePlatform(ScreenTopology(provider=Provider())),
         camera=BrokenCamera(),
         tracker=FakeTracker(),
     )
     engine.start()
-    deadline = time.monotonic() + 1
-    while engine.status()["last_error"] is None and time.monotonic() < deadline:
-        time.sleep(0.01)
-    assert engine.status()["last_error"] == "CameraError: camera 0 unavailable; retrying"
-    engine.close()
+    try:
+        deadline = time.monotonic() + 1
+        while engine.status()["last_error"] is None and time.monotonic() < deadline:
+            time.sleep(0.01)
+        return engine.status()["last_error"]
+    finally:
+        # The engine thread is non-daemon: leaking it on a failed assertion hangs
+        # the whole run at interpreter exit instead of just failing this test.
+        engine.close()
+
+
+def test_engine_surfaces_camera_reconnect_error_in_status(tmp_path, monkeypatch) -> None:
+    error = _camera_error_after_start(tmp_path, monkeypatch, "authorized")
+    assert error == "CameraError: camera 0 unavailable; retrying"
+
+
+def test_engine_blames_permissions_when_the_camera_is_not_authorised(tmp_path, monkeypatch) -> None:
+    """An unauthorised camera fails exactly like a broken one; say which it is."""
+    error = _camera_error_after_start(tmp_path, monkeypatch, "denied")
+    assert error.startswith("CameraPermission (denied)")
+    assert "System Settings" in error
+
+
+def test_tutorial_mode_streams_a_verdict_for_every_gesture(tmp_path) -> None:
+    """Tutorial feedback must reach the dashboard for poses that do *not* fire."""
+    database = Database(tmp_path / "db.sqlite3")
+    database.initialize()
+    engine = GestureEngine(
+        database,
+        platform=FakePlatform(ScreenTopology(provider=Provider())),
+        camera=FakeCamera(),
+        tracker=FakeTracker(),
+    )
+    subscription = engine.event_bus.subscribe()
+    engine.set_coaching_enabled(True)
+    engine.start()
+    received: list[dict] = []
+    try:
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline and not any(
+            event["type"] == "coaching" for event in received
+        ):
+            with contextlib.suppress(queue.Empty):
+                received.append(subscription.queue.get(timeout=0.05))
+    finally:
+        engine.close()
+
+    coaching = [event for event in received if event["type"] == "coaching"]
+    assert coaching, "tutorial mode published no coaching events"
+    gestures = coaching[-1]["payload"]["gestures"]
+    # The fake tracker holds a fist, so every static pose must carry a verdict —
+    # including the ones that scored too low to be recognised.
+    for name in ("fist", "open_palm", "peace", "thumbs_up", "pinch"):
+        assert name in gestures, name
+        assert gestures[name]["verdict"], name
+        assert gestures[name]["advice"], name
+    assert gestures["pinch"]["verdict"] == "reserved"
+    assert "swipe_left" in gestures and gestures["swipe_left"]["kind"] == "dynamic"

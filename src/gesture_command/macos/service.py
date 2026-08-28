@@ -10,6 +10,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from gesture_command.daemon.runner import daemon_command
 from gesture_command.database import APP_DIR, DEFAULT_DB_PATH
 
 LABEL = "com.skeletonengine.agent"
@@ -20,14 +21,7 @@ PLIST_PATH = LAUNCH_AGENTS / f"{LABEL}.plist"
 def launch_agent_payload(database_path: str | Path = DEFAULT_DB_PATH) -> dict[str, Any]:
     return {
         "Label": LABEL,
-        "ProgramArguments": [
-            sys.executable,
-            "-m",
-            "gesture_command",
-            "daemon",
-            "--database",
-            str(Path(database_path).expanduser()),
-        ],
+        "ProgramArguments": daemon_command(Path(database_path).expanduser(), sys.executable),
         "RunAtLoad": True,
         "KeepAlive": {"SuccessfulExit": False},
         "ProcessType": "Interactive",
@@ -35,7 +29,9 @@ def launch_agent_payload(database_path: str | Path = DEFAULT_DB_PATH) -> dict[st
         "StandardOutPath": str(APP_DIR / "launchagent.log"),
         "StandardErrorPath": str(APP_DIR / "launchagent.error.log"),
         "EnvironmentVariables": {
-            "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+            # No OPENCV_AVFOUNDATION_SKIP_AUTH: see DaemonController.start — forcing
+            # it on prevents OpenCV from ever resolving an undetermined TCC status.
+            "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
         },
     }
 

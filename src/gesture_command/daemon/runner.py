@@ -19,6 +19,7 @@ import uvicorn
 
 from gesture_command.actions import LocalTokenStore
 from gesture_command.api import create_app
+from gesture_command.camera.devices import ensure_camera_authorization
 from gesture_command.database import APP_DIR, DEFAULT_DB_PATH, Database
 from gesture_command.engine_runtime import GestureEngine
 
@@ -41,6 +42,7 @@ def run_daemon(database_path: str | Path = DEFAULT_DB_PATH) -> int:
             return 2
         PID_PATH.write_text(f"{os.getpid()}\n", encoding="ascii")
         os.chmod(PID_PATH, 0o600)
+        ensure_camera_authorization()
         database = Database(database_path)
         database.initialize()
         settings = database.get_settings()
@@ -134,6 +136,14 @@ class DaemonController:
         if self.pid() is not None:
             return self.status()
         APP_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+        environment = os.environ.copy()
+        # Deliberately NOT setting OPENCV_AVFOUNDATION_SKIP_AUTH here. OpenCV must
+        # not prompt from the capture worker thread, but forcing the variable on at
+        # spawn time deadlocks a machine whose camera TCC is still "not_determined":
+        # OpenCV refuses to ask, and nothing else in the daemon can grant it either.
+        # ensure_camera_authorization() resolves the status on the main thread and
+        # sets the variable in-process only once it is settled.
+        environment.pop("OPENCV_AVFOUNDATION_SKIP_AUTH", None)
         with LOG_PATH.open("a", encoding="utf-8") as log:
             subprocess.Popen(  # noqa: S603  # nosec B603
                 daemon_command(self.database_path),
@@ -142,6 +152,7 @@ class DaemonController:
                 stderr=log,
                 start_new_session=True,
                 close_fds=True,
+                env=environment,
             )
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:

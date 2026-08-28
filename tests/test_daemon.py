@@ -23,3 +23,29 @@ def test_detached_daemon_places_global_options_before_subcommand(tmp_path) -> No
         str(tmp_path / "database.sqlite3"),
         "daemon",
     ]
+
+
+def test_daemon_environment_lets_opencv_resolve_camera_authorization(monkeypatch) -> None:
+    """Pre-setting OPENCV_AVFOUNDATION_SKIP_AUTH deadlocks a fresh TCC grant.
+
+    With the variable already set, OpenCV refuses to request access; when the
+    status is still ``not_determined`` nothing else can grant it either, so the
+    camera never opens. ``ensure_camera_authorization`` sets it in-process, but
+    only once the status is settled.
+    """
+    from gesture_command.daemon.runner import DaemonController
+
+    captured: dict[str, object] = {}
+
+    class FakePopen:
+        def __init__(self, *args, **kwargs):
+            captured["env"] = kwargs.get("env") or {}
+
+    monkeypatch.setattr("gesture_command.daemon.runner.subprocess.Popen", FakePopen)
+    monkeypatch.delenv("OPENCV_AVFOUNDATION_SKIP_AUTH", raising=False)
+    supervisor = DaemonController()
+    monkeypatch.setattr(supervisor, "pid", lambda: None)
+    monkeypatch.setattr(supervisor, "status", lambda: {"running": True, "api": {}})
+    supervisor.start(timeout=0.1)
+
+    assert "OPENCV_AVFOUNDATION_SKIP_AUTH" not in captured["env"]

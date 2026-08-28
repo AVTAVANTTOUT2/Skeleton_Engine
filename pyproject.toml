@@ -25,6 +25,7 @@ dependencies = [
     "pyobjc-framework-Cocoa>=10.3; platform_system == 'Darwin'",
     "pyobjc-framework-Quartz>=10.3; platform_system == 'Darwin'",
     "uvicorn>=0.34,<1",
+    "websockets>=14,<16",
 ]
 
 [project.optional-dependencies]

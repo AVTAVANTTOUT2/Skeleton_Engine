@@ -1,4 +1,10 @@
-const state = { token: "", status: {}, gestures: [], actions: [], profiles: [], macros: [], preview: false, ws: null };
+const state = { token: "", status: {}, gestures: [], actions: [], profiles: [], macros: [], preview: false, ws: null, tutorial: null, tutorialOn: false, tutorialPicked: new Set(), tutorialPassed: new Set(), tutorialLog: [], tutorialLogTimer: null };
+
+const VERDICTS = {
+  fired: "Reconnu ✓", holding: "Maintenez…", cooldown: "Pause", close: "Presque",
+  low: "Non détecté", ambiguous: "Ambigu", moving: "Bougez moins",
+  reserved: "Réservé curseur", disabled: "Désactivé", waiting: "En attente",
+};
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -79,6 +85,135 @@ function renderLogs(logs) {
   $("#log-rows").innerHTML = logs.map((event) => `<tr><td>${new Date(event.timestamp * 1000).toLocaleTimeString()}</td><td>${escapeHtml(event.gesture || "—")}</td><td>${escapeHtml(event.hand || "—")}</td><td>${event.confidence == null ? "—" : `${Math.round(event.confidence * 100)}%`}</td><td>${escapeHtml(event.application || "—")}</td><td>${escapeHtml(event.action || "—")}</td><td><span class="tag ${event.success === 0 ? "bad" : ""}">${event.success == null ? "detected" : event.success ? "success" : "error"}</span></td><td>${event.latency_ms == null ? "—" : `${event.latency_ms.toFixed(1)} ms`}</td></tr>`).join("");
 }
 
+function renderTutorial() {
+  const data = state.tutorial;
+  if (!data) return;
+  const banner = [];
+  banner.push(`<span>Main de contrôle : <b>${escapeHtml(data.control_hand)}</b></span>`);
+  banner.push(`<span>Armer : <b>${escapeHtml(data.arm_gesture)}</b> · Désarmer : <b>${escapeHtml(data.disarm_gesture)}</b></span>`);
+  if (data.cursor_mode && data.reserved.length) banner.push(`<span class="warn">Mode curseur actif — ${data.reserved.map(escapeHtml).join(" et ")} sont réservés (clic / défilement)</span>`);
+  $("#tutorial-banner").innerHTML = banner.join("");
+  const rows = data.gestures.filter((gesture) => gesture.kind !== "reserved");
+  if (!state.tutorialPicked.size) rows.forEach((gesture) => state.tutorialPicked.add(gesture.name));
+  $("#tutorial-list").innerHTML = rows.map((gesture) => {
+    const picked = state.tutorialPicked.has(gesture.name);
+    const marker = Math.round((gesture.threshold || 0) * 100);
+    return `<article class="tuto-card ${picked ? "" : "muted"}" data-gesture="${escapeHtml(gesture.name)}">
+      <label><input type="checkbox" data-pick ${picked ? "checked" : ""} aria-label="Tester ${escapeHtml(gesture.label)}"></label>
+      <div class="tuto-body">
+        <div class="tuto-head"><strong>${escapeHtml(gesture.label)}</strong><code>${escapeHtml(gesture.name)}</code><span class="tuto-pass" data-pass hidden>✓ réussi</span><span class="tuto-verdict" data-verdict-el>—</span></div>
+        <p class="tuto-howto">${escapeHtml(gesture.howto)}</p>
+        <p class="tuto-advice" data-advice>${escapeHtml(gesture.detail)}</p>
+        ${gesture.kind === "static" ? `<div class="tuto-meter"><i data-bar></i><b style="left:${marker}%"></b></div>` : ""}
+        <div class="tuto-foot"><span>${gesture.action ? `→ ${escapeHtml(gesture.action)}` : "aucune action mappée"}</span><span data-score>${gesture.kind === "static" ? `seuil ${marker}%` : `${escapeHtml(gesture.kind)}`}</span></div>
+      </div>
+    </article>`;
+  }).join("");
+}
+
+function applyCoaching(payload) {
+  $("#tuto-hand").textContent = payload.hands ? `${payload.hand || "?"} (${payload.hands})` : "aucune";
+  $("#tuto-stability").textContent = payload.hands ? (payload.stable ? "stable" : "en mouvement") : "—";
+  $("#tuto-armed").textContent = payload.armed ? "armé" : "désarmé";
+  for (const [name, info] of Object.entries(payload.gestures || {})) {
+    const card = $(`.tuto-card[data-gesture="${CSS.escape(name)}"]`);
+    if (!card) continue;
+    const picked = state.tutorialPicked.has(name);
+    const badge = $("[data-verdict-el]", card);
+    badge.dataset.verdict = picked ? info.verdict : "";
+    badge.textContent = picked ? (VERDICTS[info.verdict] || info.verdict) : "—";
+    if (picked) $("[data-advice]", card).textContent = info.advice || "";
+    const bar = $("[data-bar]", card);
+    if (bar && info.kind === "static") {
+      const score = Math.max(0, Math.min(1, info.score ?? 0));
+      bar.style.width = `${Math.round(score * 100)}%`;
+      bar.className = score >= info.threshold ? "pass" : score >= info.threshold - 0.12 ? "near" : "";
+      $("[data-score]", card).textContent = `${Math.round(score * 100)}% / seuil ${Math.round(info.threshold * 100)}%`;
+    }
+    if (picked && info.verdict === "fired" && !state.tutorialPassed.has(name)) {
+      state.tutorialPassed.add(name);
+      $("[data-pass]", card).hidden = false;
+      $("#tuto-passed").textContent = state.tutorialPassed.size;
+      toast(`${name} reconnu`);
+    }
+    card.classList.toggle("hit", picked && ["fired", "holding"].includes(info.verdict));
+  }
+}
+
+
+const STAGE_FR = {
+  dispatched: ["Action lancée", "ok"],
+  test_mode: ["Reconnu (mode test)", "ok"],
+  no_mapping: ["Aucune action associée", "bad"],
+  not_armed: ["Moteur désarmé", "bad"],
+  reserved: ["Réservé au curseur", "warn"],
+  dwell: ["Maintien en cours", "warn"],
+  cooldown: ["En temporisation", "warn"],
+  below_confidence: ["Score trop bas", "warn"],
+  motion_rejected: ["Mouvement rejeté", "bad"],
+  outranked: ["Classé comme un autre geste", "warn"],
+};
+
+const GATE_FR = {
+  displacement: "amplitude insuffisante",
+  linearity: "trajectoire pas assez droite",
+  dominance: "direction pas assez nette",
+  duration_too_short: "trop bref",
+  too_fast_for_a_drag: "trop rapide pour un mouvement lent",
+  timing: "durée hors plage",
+};
+
+function logWhy(entry) {
+  const d = entry.detail || {};
+  if (entry.kind === "motion") {
+    const bits = [];
+    if (d.rejected_by) bits.push(GATE_FR[d.rejected_by] || d.rejected_by);
+    if (d.speed !== undefined) bits.push(`vitesse ${d.speed} (pic ${d.peak_speed}, seuil swipe ${d.swipe_speed_threshold})`);
+    if (d.displacement !== undefined) bits.push(`amplitude ${d.displacement}`);
+    if (d.won_in_subwindow) bits.push("classé sur une portion rapide du mouvement");
+    return bits.join(" · ");
+  }
+  const bits = [];
+  if (d.confidence !== undefined) bits.push(`score ${d.confidence} / seuil ${d.threshold}`);
+  if (d.dwell_progress) bits.push(`maintien ${Math.round(d.dwell_progress * 100)}%`);
+  if (d.action) bits.push(d.action);
+  if (d.application) bits.push(`dans ${d.application}`);
+  if (d.safety_mode) bits.push(d.safety_mode);
+  return bits.join(" · ");
+}
+
+async function refreshTutorialLog() {
+  if (!state.tutorialOn) return;
+  let data;
+  try { data = await api("/api/tutorial/logs?limit=120"); } catch { return; }
+  state.tutorialLog = data.entries || [];
+  const box = $("#tuto-log");
+  if (!state.tutorialLog.length) { box.innerHTML = `<p class="empty">Aucun geste enregistré pour l'instant.</p>`; return; }
+  box.innerHTML = state.tutorialLog.map((entry) => {
+    const [label, tone] = STAGE_FR[entry.stage] || [entry.stage, ""];
+    const clock = new Date(entry.at * 1000).toLocaleTimeString("fr-FR", { hour12: false });
+    return `<div class="row"><time>${clock}</time><b>${escapeHtml(entry.gesture)}</b>` +
+      `<span class="stage ${tone}">${escapeHtml(label)}</span>` +
+      `<span class="why">${escapeHtml(logWhy(entry))}</span></div>`;
+  }).join("");
+}
+
+async function setTutorial(on) {
+  state.tutorialOn = on;
+  await api("/api/coaching", { method: "POST", body: JSON.stringify({ enabled: on }) });
+  await api("/api/preview", { method: "POST", body: JSON.stringify({ enabled: on }) });
+  if (on && !state.status.test_mode) await api("/api/engine/test-mode", { method: "POST", body: JSON.stringify({ enabled: true }) });
+  $("#tutorial-placeholder").hidden = on;
+  $("#tutorial-stream").hidden = !on;
+  $("#tutorial-stream").src = on ? `/api/preview.mjpeg?token=${encodeURIComponent(state.token)}&t=${Date.now()}` : "";
+  $("#tutorial-toggle").textContent = on ? "Arrêter le tuto" : "Démarrer le tuto";
+  clearInterval(state.tutorialLogTimer);
+  if (on) { state.tutorialLogTimer = setInterval(refreshTutorialLog, 1000); refreshTutorialLog(); }
+  $("#tuto-hint").textContent = on
+    ? "Le mode test est activé : les gestes sont reconnus et affichés, mais aucune action n'est exécutée."
+    : "Le tuto n'exécute aucune action : le mode test est activé automatiquement.";
+}
+
 async function loadAll() {
   const [status, gestures, actions, profiles, macros, settings, cameras] = await Promise.all([api("/api/status"), api("/api/gestures"), api("/api/actions"), api("/api/profiles"), api("/api/macros"), api("/api/settings"), api("/api/cameras")]);
   state.gestures = gestures; state.actions = actions; state.profiles = profiles; state.macros = macros;
@@ -87,6 +222,8 @@ async function loadAll() {
   for (const field of ["left","top","right","bottom"]) $(`#calibration-form [name="${field}"]`).value = mouse.active_zone[field];
   $("#camera-select").innerHTML = cameras.devices.map((camera) => `<option value="${camera.index}" ${camera.index === settings.camera.index ? "selected" : ""}>${escapeHtml(camera.name)}</option>`).join("") || `<option value="0">Camera 0</option>`;
   $("#cal-permission").textContent = cameras.authorization;
+  state.tutorial = await api("/api/tutorial");
+  renderTutorial();
   renderLogs(await api("/api/logs?limit=300"));
   connectWebSocket();
 }
@@ -94,7 +231,7 @@ async function loadAll() {
 function connectWebSocket() {
   state.ws?.close(); const protocol = location.protocol === "https:" ? "wss" : "ws";
   state.ws = new WebSocket(`${protocol}://${location.host}/api/ws?token=${encodeURIComponent(state.token)}`);
-  state.ws.onmessage = ({ data }) => { const event = JSON.parse(data); if (["status","metrics","engine_state"].includes(event.type)) renderStatus(event.payload); if (event.type === "gesture") { $("#live-gesture").textContent = `Gesture: ${event.payload.gesture}`; $("#live-confidence").textContent = `Confidence: ${Math.round(event.payload.confidence * 100)}%`; } if (event.type === "action") { toast(`${event.payload.name}: ${event.payload.success ? "completed" : event.payload.error}`); api("/api/logs?limit=300").then(renderLogs); } };
+  state.ws.onmessage = ({ data }) => { const event = JSON.parse(data); if (["status","metrics","engine_state"].includes(event.type)) renderStatus(event.payload); if (event.type === "gesture") { $("#live-gesture").textContent = `Gesture: ${event.payload.gesture}`; $("#live-confidence").textContent = `Confidence: ${Math.round(event.payload.confidence * 100)}%`; } if (event.type === "coaching") applyCoaching(event.payload); if (event.type === "action") { toast(`${event.payload.name}: ${event.payload.success ? "completed" : event.payload.error}`); api("/api/logs?limit=300").then(renderLogs); } };
   state.ws.onclose = () => setTimeout(connectWebSocket, 1800);
 }
 
@@ -138,6 +275,17 @@ function bindEvents() {
   $("#profile-form").onsubmit = async (event) => { event.preventDefault(); const body = Object.fromEntries(new FormData(event.target)); body.priority = Number(body.priority); if (!body.bundle_id) body.bundle_id = null; if (!body.application) body.application = null; await api("/api/profiles", { method: "POST", body: JSON.stringify(body) }); state.profiles = await api("/api/profiles"); renderProfiles(); event.target.reset(); toast("Profile created"); };
   $("#add-macro-step").onclick = () => addMacroStep(); $("#macro-form").onsubmit = async (event) => { event.preventDefault(); const data = new FormData(event.target); const steps = $$(".macro-step").map(macroStepData); const approve = data.get("approve") === "on"; const dangerous = steps.some((step) => ["shell", "applescript"].includes(step.type)); const body = { name: data.get("name"), timeout_ms: Number(data.get("timeout_ms")), steps, approve_dangerous: approve, confirmation: dangerous && approve ? "APPROVE DANGEROUS ACTION" : null }; await api("/api/macros", { method: "POST", body: JSON.stringify(body) }); state.macros = await api("/api/macros"); renderMacros(); toast("Macro created"); };
   $$(`#calibration-form input[type="range"]`).forEach((input) => input.oninput = () => $(`#out-${input.name}`).value = input.value); $("#calibration-form").onsubmit = async (event) => { event.preventDefault(); const data = new FormData(event.target); const active_zone = {}; for (const name of ["left","top","right","bottom"]) active_zone[name] = Number(data.get(name)); const body = { data: { camera: { index: Number(data.get("camera")) }, mouse: { smoothing: Number(data.get("smoothing")), sensitivity: Number(data.get("sensitivity")), speed: Number(data.get("speed")), dead_zone: Number(data.get("dead_zone")), active_zone } } }; await api("/api/settings", { method: "PATCH", body: JSON.stringify(body) }); toast("Calibration applied"); };
+  $("#tutorial-toggle").onclick = () => setTutorial(!state.tutorialOn).catch((error) => toast(error.message, true));
+  $("#tutorial-list").onchange = (event) => { if (!event.target.matches("[data-pick]")) return; const card = event.target.closest(".tuto-card"); const name = card.dataset.gesture; if (event.target.checked) state.tutorialPicked.add(name); else state.tutorialPicked.delete(name); card.classList.toggle("muted", !event.target.checked); };
+  $("#tuto-log-copy").onclick = async () => {
+    const text = (state.tutorialLog || []).map((e) =>
+      `${new Date(e.at * 1000).toISOString()} ${e.gesture} [${e.stage}] ${JSON.stringify(e.detail)}`).join("\n");
+    await navigator.clipboard.writeText(text || "(journal vide)");
+    toast("Journal copié");
+  };
+  $("#tuto-log-clear").onclick = () => { state.tutorialLog = []; $("#tuto-log").innerHTML = `<p class="empty">Journal vidé.</p>`; };
+  $("#tutorial-all").onclick = () => { state.tutorial?.gestures.forEach((gesture) => { if (gesture.kind !== "reserved") state.tutorialPicked.add(gesture.name); }); renderTutorial(); };
+  $("#tutorial-none").onclick = () => { state.tutorialPicked.clear(); $$("#tutorial-list [data-pick]").forEach((box) => { box.checked = false; box.closest(".tuto-card").classList.add("muted"); }); };
   $("#refresh-logs").onclick = async () => renderLogs(await api("/api/logs?limit=300"));
   $("#token-form").onsubmit = (event) => { event.preventDefault(); state.token = $("#token-input").value.trim(); localStorage.setItem("skeleton-token", state.token); $("#token-dialog").close(); loadAll().catch((error) => toast(error.message, true)); };
 }

@@ -86,3 +86,68 @@ def camera_authorization_status() -> str:
         return names.get(status, "unknown")
     except Exception:
         return "unknown"
+
+
+def camera_error_message(camera_error: str, authorization: str | None = None) -> str:
+    """Name the permission problem instead of blaming the device.
+
+    A camera that macOS has not authorised fails exactly like a missing one, and
+    "camera 0 did not open" sends you looking for hardware faults that are not
+    there. Attribution is per responsible process, so the same command works from
+    a terminal that has been granted access and fails from one that has not.
+    """
+    status = camera_authorization_status() if authorization is None else authorization
+    if status == "authorized":
+        return f"CameraError: {camera_error}"
+    remedy = {
+        "not_determined": (
+            "macOS has not been asked yet. Start the daemon from a terminal that "
+            "already has camera access, and approve the prompt."
+        ),
+        "denied": (
+            "Camera access is denied. Grant it in System Settings > Privacy & "
+            "Security > Camera, then restart the daemon."
+        ),
+        "restricted": "Camera access is blocked by a system policy.",
+    }.get(status, "Camera authorization status could not be read.")
+    return f"CameraPermission ({status}): {remedy}"
+
+
+def ensure_camera_authorization(*, timeout: float = 30.0) -> str:
+    """Resolve camera TCC on the calling thread before OpenCV opens a device.
+
+    OpenCV cannot present the authorization sheet from a worker thread. After the
+    status is known, skip OpenCV's own prompt so capture threads stay quiet.
+    """
+    import os
+    import time
+
+    status = camera_authorization_status()
+    if status == "not_determined":
+        try:
+            import AVFoundation
+            from Foundation import (  # type: ignore[import-untyped]
+                NSDate,
+                NSDefaultRunLoopMode,
+                NSRunLoop,
+            )
+        except Exception:
+            return status
+
+        outcome: dict[str, bool] = {}
+
+        def _handler(granted: bool) -> None:
+            outcome["granted"] = bool(granted)
+
+        AVFoundation.AVCaptureDevice.requestAccessForMediaType_completionHandler_(
+            AVFoundation.AVMediaTypeVideo, _handler
+        )
+        deadline = time.monotonic() + max(1.0, timeout)
+        while "granted" not in outcome and time.monotonic() < deadline:
+            NSRunLoop.currentRunLoop().runMode_beforeDate_(
+                NSDefaultRunLoopMode, NSDate.dateWithTimeIntervalSinceNow_(0.1)
+            )
+        status = camera_authorization_status()
+    if status in {"authorized", "denied", "restricted"}:
+        os.environ.setdefault("OPENCV_AVFOUNDATION_SKIP_AUTH", "1")
+    return status

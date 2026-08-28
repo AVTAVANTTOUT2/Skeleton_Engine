@@ -50,7 +50,11 @@ def _pinch(hand: HandObservation) -> float:
     proximity = max(0.0, min(1.0, (0.65 - ratio) / 0.45))
     scores = extension_scores(hand)
     other_shape = (scores["middle"] + scores["ring"] + scores["pinky"]) / 3
-    return max(0.0, min(1.0, 0.8 * proximity + 0.2 * other_shape))
+    # A closed fist also parks the thumb tip against the index tip. Scoring that
+    # purely on proximity made a fist and a pinch land within the ambiguity
+    # margin of each other, so neither was ever reported. Gate on hand shape
+    # instead of adding it as a small bonus: a pinch is not a fist.
+    return max(0.0, min(1.0, proximity * (0.45 + 0.55 * other_shape)))
 
 
 DEFAULT_DEFINITIONS: tuple[GestureDefinition, ...] = (
@@ -132,10 +136,14 @@ class StaticGestureRecognizer:
             return None
         return GestureDetection(
             name=name,
-            confidence=confidence * hand.confidence,
+            confidence=confidence,
             hand=hand.handedness,
             track_ids=(hand.track_id,),
             timestamp=hand.timestamp,
             kind="static",
-            metadata={"raw_confidence": confidence},
+            # hand.confidence scores Left-vs-Right, not how well the pose matches.
+            # Folding it into the gesture confidence applied the policy threshold a
+            # second time against a smaller number, which put most gestures out of
+            # reach; report it alongside instead.
+            metadata={"raw_confidence": confidence, "hand_confidence": hand.confidence},
         )
